@@ -13,7 +13,7 @@
 import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 import { kvGet, kvPut } from "./kv";
 import { lonLatToGrid } from "./lib/server/operaRadar";
-import { d1On, hold, flush, pending, putFile, blockOf } from "./d1";
+import { d1On, hold, flush, pending, putFile, blockOf, sheetsMade } from "./d1";
 import { wetBulbNow, wetBulbSettled } from "./lib/server/wetbulb";
 import { historyTimes, latestOperaTime, opera, renderTile, renderData } from "./lib/server/radar24";
 import { renderNowcastTile, NOWCAST_MAX_LEAD_MIN } from "./lib/server/radarNowcast";
@@ -125,6 +125,7 @@ async function makeSheet(k: string, a: readonly [number, number, number, number,
   for (const [x, y, b] of l) g.drawImage(await loadImage(b), (x - x0) * SHEET_PPT, (y - y0) * SHEET_PPT, SHEET_PPT, SHEET_PPT);
   const out = Buffer.from(await c.encode("webp", 92));
   await (useD1 ? putFile(k, out) : local ? fs.mkdir(`out/${k.replace(/\/[^/]+$/, "")}`, { recursive: true }).then(() => fs.writeFile(`out/${k}`, out)) : put(k, out));
+  sheetsMade.set(`${k.replace(/\/sheet\d+\.webp$/, "")}|${a[0]}`, [x0, x1, y0, y1]);
 }
 async function pool(jobs: (() => Promise<void>)[], n = 8) {
   let i = 0;

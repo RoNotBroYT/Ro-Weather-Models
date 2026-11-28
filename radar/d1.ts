@@ -6,6 +6,11 @@ export const d1On = !!PUT_KEY && !!process.env.R2_ENDPOINT;
 const PICT = /^((?:tile|nowcast|s3|gfs\/tile)\/.+)\/(\d+)\/(\d+)\/(\d+)(@2x)?\.webp$/;
 const BLK = 16, PART_MAX = 1_800_000;
 export const pending = new Map<string, Map<string, [number, number, Buffer][]>>();
+/**
+ * Owner, 28 Nov (never touch the free write limit): squares already inside a frame's ready-made picture ("sheet") are not
+ * stored again one by one. The app and site cut them from the sheet. Key: "<group>|<zoom>" -> [x0, x1, y0, y1].
+ */
+export const sheetsMade = new Map<string, readonly [number, number, number, number]>();
 
 /** The 16 x 16 block a picture is stored in ("tile/T/z/bx/by@2x"), or null if it isn't a map square. */
 export function blockOf(Key: string): string | null {
@@ -66,7 +71,11 @@ export async function flush(g: string, _hours?: number) {
   if (!gm) return;
   const exp = Math.floor(Date.now() / 1000) + keepHours(g) * 3600;
   const recs: Buffer[] = [];
-  for (const [blk, sq] of gm) {
+  for (const [blk, sq0] of gm) {
+    const z = +blk.split("/").at(-3)!;
+    const a = sheetsMade.get(`${g}|${z}`);
+    const sq = a ? sq0.filter(([x, y]) => x < a[0] || x > a[1] || y < a[2] || y > a[3]) : sq0;
+    if (!sq.length) continue;
     let part = 0;
     for (let i = 0; i < sq.length; ) {
       const chunk: [number, number, Buffer][] = [];
