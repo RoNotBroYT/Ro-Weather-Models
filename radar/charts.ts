@@ -37,15 +37,19 @@ const fs = await import("fs/promises");
 const started = Date.now();
 const BUDGET = Number(process.env.CHART_BUDGET_MS ?? 240_000);
 
+let lastMeta = "";
 const put = async (Key: string, body: Buffer | string, type: string, maxAge = 86400) => {
   // Chart squares and line files go to D1 (17 Nov: Backblaze's free downloads ran out); the
   // run list and done lists stay in KV as before.
   if (!local && d1On) {
     if (Buffer.isBuffer(body) && hold(Key, body)) return;
-    if (/^(gfs|ecmwf|aifs)\/(isobars|contours|windgrid)/.test(Key) || /^(ecmwf|aifs)\/meta\.json$|^done-charts-(ecmwf|aifs)-|^fields\//.test(Key)) return putFile(Key, body, 36);
+    // 29 Nov: every model's "done" list lives in D1 too (it was in KV, whose 1,000 free writes a day ran out, so the
+    // job forgot what it had drawn and saved everything again every 5 minutes: 45,000 needless writes by 10am).
+    if (/^(gfs|ecmwf|aifs)\/(isobars|contours|windgrid)/.test(Key) || /^(ecmwf|aifs)\/meta\.json$|^done-charts-|^fields\//.test(Key)) return putFile(Key, body, 36);
   }
   // The chart run and the done list go to KV too (the Worker reads them from there).
-  if (!local && (Key === "gfs/meta.json" || /^done-charts-\d/.test(Key))) await kvPut(Key, body);   // GFS only: KV's 1,000 free writes a day
+  // GFS's run info stays in KV (the site and app read it there), written only when it changes.
+  if (!local && Key === "gfs/meta.json") { if (Buffer.from(body).toString() === lastMeta) return; lastMeta = Buffer.from(body).toString(); await kvPut(Key, body); }
   if (local) { await fs.mkdir(`out/${Key}`.replace(/\/[^/]+$/, ""), { recursive: true }); return void (await fs.writeFile(`out/${Key}`, body)); }
   await s3.send(new PutObjectCommand({ Bucket, Key, Body: body, ContentType: type, CacheControl: maxAge ? `public, max-age=${maxAge}${maxAge >= 86400 ? ", immutable" : ""}` : "no-store" }));
 };
@@ -53,7 +57,11 @@ const getJson = async <T,>(Key: string, fallback: T): Promise<T> => {
   try {
     if (local) return JSON.parse(await fs.readFile(`out/${Key}`, "utf8"));
     // The ECMWF models keep their run and done lists in D1 only (read back through the Worker): no KV, no Backblaze.
-    if (MODEL !== "gfs") { const r = await fetch(`https://radar.ro-weather.app/${Key}?n=${Date.now()}`, { signal: AbortSignal.timeout(15_000) }); return r.ok ? await r.json() : fallback; }
+    if (MODEL !== "gfs" || /^done-charts-/.test(Key)) {
+      const r = await fetch(`https://radar.ro-weather.app/${Key}?n=${Date.now()}`, { signal: AbortSignal.timeout(15_000) });
+      if (r.ok) return await r.json();
+      if (MODEL !== "gfs") return fallback;          // GFS: an older list may still be in KV (the first run after the move)
+    }
     const k = await kvGet(Key);
     if (k) return JSON.parse(k);
     return JSON.parse(await (await s3.send(new GetObjectCommand({ Bucket, Key }))).Body!.transformToString());
@@ -96,6 +104,7 @@ if (run == null) { console.log(`no complete ${MODEL} run found`); process.exit(0
 
 type Meta = { run: number; leads: number[]; rainLeads: number[]; ready: number[]; source: string; prev?: number };
 const meta = await getJson<Meta | null>(`${P}/meta.json`, null);
+lastMeta = meta ? JSON.stringify(meta) : "";
 const DONE = MODEL === "gfs" ? `done-charts-${run}.json` : `done-charts-${P}-${run}.json`;
 // "d1" marks a list whose files are in D1; an older one (files in Backblaze) starts afresh.
 const done = new Set(await getJson<string[]>(DONE, []).then((l) => (!local && d1On && !l.includes("d1") ? [] : l)));

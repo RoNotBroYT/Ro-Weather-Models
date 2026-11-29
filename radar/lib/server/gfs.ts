@@ -174,7 +174,8 @@ async function ecField(run: number, lead: number, name: Raw): Promise<GlobalGrid
     case "dpt2m": return ecRaw(m, run, lead, "2d");
     case "u10": return ecRaw(m, run, lead, "10u");
     case "v10": return ecRaw(m, run, lead, "10v");
-    case "gust": return ecRaw(m, run, lead, "10fg");
+    // Gusts are "10fg" (since the last step); some steps only carry the 3 or 6 hour version.
+    case "gust": return ecRaw(m, run, lead, "10fg").catch(() => ecRaw(m, run, lead, six === 6 ? "10fg6" : "10fg3")).catch(() => ecRaw(m, run, lead, "10fg6"));
     case "cape": return ecRaw(m, run, lead, "mucape");
     case "tmax": return ecRaw(m, run, lead, six === 6 ? "mx2t6" : "mx2t3");
     case "tmin": return ecRaw(m, run, lead, six === 6 ? "mn2t6" : "mn2t3");
