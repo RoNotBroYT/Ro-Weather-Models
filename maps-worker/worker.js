@@ -82,6 +82,24 @@ async function fromD1(env, key, ctx) {
 
 // The radar job sends finished blocks here (secret key). Body: per row u16 key length, key,
 // u32 part, u32 expiry (unix seconds), u32 data length, data. Old rows go each time.
+/**
+ * Owner, 29 Nov ("I need something that just doesn't run out"): a daily save allowance per part, kept in the "DB"
+ * database. D1's free plan allows 100,000 row writes a day for the whole account; the shares below add up to 95,000,
+ * so the radar's share can never be used by anything else, and a runaway bug in one part stops only that part.
+ * Each stored row is counted twice (its save now, and its delete when it expires) plus once per key replaced.
+ */
+const SHARE = { radar: 45000, charts: 25000, satellite: 15000, other: 10000 };
+const partOf = (k) => /^(tile|nowcast|lists|data|cells)\//.test(k) ? "radar" : /^(gfs|fields|ecmwf|aifs)\/|^done-charts-/.test(k) ? "charts" : k.startsWith("s3/") ? "satellite" : "other";
+let budgetReady = false, pend = {}, lastFlush = 0;
+async function budget(env, need) {
+  if (!env.DB) return null;
+  if (!budgetReady) { await env.DB.prepare("CREATE TABLE IF NOT EXISTS budget (day TEXT NOT NULL, part TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, part))").run(); budgetReady = true; }
+  const day = new Date().toISOString().slice(0, 10);
+  const used = Object.fromEntries((await env.DB.prepare("SELECT part, n FROM budget WHERE day = ?").bind(day).all()).results.map((r) => [r.part, r.n]));
+  for (const [part, n] of Object.entries(need)) if ((used[part] ?? 0) + (pend[part] ?? 0) + n > SHARE[part]) return { part, used: (used[part] ?? 0) + (pend[part] ?? 0), day };
+  return { day, ok: true };
+}
+
 async function store(req, env) {
   if (!env.PUT_KEY || req.headers.get("x-put-key") !== env.PUT_KEY) return new Response("no", { status: 403 });
   const u = new Uint8Array(await req.arrayBuffer()), v = new DataView(u.buffer);
@@ -92,6 +110,11 @@ async function store(req, env) {
     const part = v.getUint32(o), exp = v.getUint32(o + 4), dl = v.getUint32(o + 8); o += 12;
     rows.push([k, part, exp, u.slice(o, o + dl)]); o += dl;
   }
+  // The daily allowance: refuse (429) a part that has used its share; nothing is written.
+  const need = {};
+  for (const [k] of rows) { const p = partOf(k); need[p] = (need[p] ?? 0) + 3; }
+  const b = await budget(env, need).catch(() => null);
+  if (b && !b.ok) return new Response(`over today's ${b.part} share (${b.used} of ${SHARE[b.part]})`, { status: 429 });
   // Per database: drop the old rows of these keys, then write the new ones.
   const per = new Map();
   for (const r of rows) { const db = shard(env, r[0]); if (!per.has(db)) per.set(db, []); per.get(db).push(r); }
@@ -110,6 +133,15 @@ async function store(req, env) {
       await write();
     }
   }
+  // Counted in memory and written in one go every ~600 rows or minute (the counter must not itself use up the writes).
+  if (b?.ok) {
+    for (const [part, n] of Object.entries(need)) pend[part] = (pend[part] ?? 0) + n;
+    const total = Object.values(pend).reduce((a, c) => a + c, 0);
+    if (total >= 600 || Date.now() - lastFlush > 60_000) {
+      const flush = pend; pend = {}; lastFlush = Date.now();
+      await env.DB.batch(Object.entries(flush).map(([part, n]) => env.DB.prepare("INSERT INTO budget (day, part, n) VALUES (?, ?, ?) ON CONFLICT (day, part) DO UPDATE SET n = n + excluded.n").bind(b.day, part, n))).catch(() => { for (const [k, v] of Object.entries(flush)) pend[k] = (pend[k] ?? 0) + v; });
+    }
+  }
   // Expired rows are no longer cleared on every save (20 Nov: that, and an index on exp, made each
   // stored row cost ~4 of D1's 100,000 free writes a day and the radar stopped at 20:15). They are
   // cleared once an hour by /_health (radar/health.ts) instead.
@@ -120,6 +152,11 @@ export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
     // Free-limit check (radar/health.ts): each shard's size, from D1's own answer.
+    if (url.pathname === "/_budget" && env.DB) {
+      const day = new Date().toISOString().slice(0, 10);
+      const r = await env.DB.prepare("SELECT part, n FROM budget WHERE day = ?").bind(day).all().catch(() => ({ results: [] }));
+      return new Response(JSON.stringify({ day, share: SHARE, used: Object.fromEntries(r.results.map((x) => [x.part, x.n])) }), { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
+    }
     if (url.pathname === "/_health") {
       if (!env.PUT_KEY || req.headers.get("x-put-key") !== env.PUT_KEY) return new Response("no", { status: 403 });
       const dbs = [...ALL(env), env.DB].filter(Boolean);
