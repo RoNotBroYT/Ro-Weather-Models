@@ -58,7 +58,7 @@ const SQ: [number, number, number][] = [];
 for (const [z, x0, x1, y0, y1] of AREA) for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) SQ.push([z, x, y]);
 
 // The page's visible layers, by the tile layer each one draws (lib/chartLayers.ts).
-const TILE_LAYERS = ["pressure", "wind", "gusts", "temperature", "cape", "shear", "z500", "t850", "thickness", "raincloud", "winterdepth"] as const;
+const TILE_LAYERS = ["pressure", "wind", "gusts", "temperature", "cape", "shear", "z500", "t850", "thickness", "raincloud", "winterdepth", "dewpoint", "tmax", "tmin", "wind850"] as const;
 // Rain/winter only to +120 h like the rest (to +384 h was most of the space: free cap is 10 GB).
 const RAIN_SHORT = RAIN_LEADS.filter((l) => l <= 120);
 const leadsFor = (l: string) => (l === "raincloud" || l === "winterdepth" ? RAIN_SHORT : GFS_LEADS);

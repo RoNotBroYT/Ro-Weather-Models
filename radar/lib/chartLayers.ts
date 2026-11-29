@@ -151,6 +151,15 @@ export const CHART_LAYERS: ChartLayer[] = [
     definition: "Air temperature 2 m above the ground (standard screen height).",
     timing: "Value at the hour shown on the slider.",
   },
+  // 29 Nov, Charts batch 1 (owner): more temperature and wind charts, same colour scales as their family.
+  { id: "dewpoint", label: "Dew point", short: "Dew pt", unit: "°C", ramp: "temperature", fillAlpha: 0.8, contourStep: 0, ticks: [-30, -20, -10, 0, 10, 20, 30],
+    definition: "The temperature the air would have to cool to for dew, fog or cloud to form, 2 m above the ground. Close to the temperature = moist air (fog, drizzle, muggy); far below = dry air.", timing: "Value at the hour shown on the slider." },
+  { id: "tmax", label: "Highest temperature", short: "Max", unit: "°C", ramp: "temperature", fillAlpha: 0.8, contourStep: 0, ticks: [-30, -20, -10, 0, 10, 20, 30, 40],
+    definition: "The highest temperature 2 m above the ground in the hours up to the time shown.", timing: "Highest since the previous step (3 hours)." },
+  { id: "tmin", label: "Lowest temperature", short: "Min", unit: "°C", ramp: "temperature", fillAlpha: 0.8, contourStep: 0, ticks: [-30, -20, -10, 0, 10, 20, 30, 40],
+    definition: "The lowest temperature 2 m above the ground in the hours up to the time shown.", timing: "Lowest since the previous step (3 hours)." },
+  { id: "wind850", label: "850 hPa wind", short: "Wind 850", unit: "mph", ramp: "wind", fillAlpha: 0.8, contourStep: 0, ticks: [0, 10, 20, 30, 40, 50, 65, 80],
+    definition: "Wind about 1.5 km up, above the slowing of the ground: shows the low-level jets that feed rain bands and how strong gusts could get if they mix down.", timing: "Value at the hour shown on the slider." },
   {
     id: "z500",
     label: "500 hPa height",
