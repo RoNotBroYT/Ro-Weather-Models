@@ -160,6 +160,17 @@ export const CHART_LAYERS: ChartLayer[] = [
     definition: "The lowest temperature 2 m above the ground in the hours up to the time shown.", timing: "Lowest since the previous step (3 hours)." },
   { id: "wind850", label: "850 hPa wind", short: "Wind 850", unit: "mph", ramp: "wind", fillAlpha: 0.8, contourStep: 0, ticks: [0, 10, 20, 30, 40, 50, 65, 80],
     definition: "Wind about 1.5 km up, above the slowing of the ground: shows the low-level jets that feed rain bands and how strong gusts could get if they mix down.", timing: "Value at the hour shown on the slider." },
+  // 29 Nov, Charts batch 2 (owner): storms and upper air.
+  { id: "lifted", label: "Lifted index", short: "LI", unit: "°C", ramp: "lifted", fillAlpha: 0.8, contourStep: 0, ticks: [-10, -6, -3, 0, 3, 8, 14],
+    definition: "How unstable the air is: a parcel of air lifted from the ground, compared with the air around it about 5.5 km up. Below 0 it keeps rising (showers, thunderstorms); below about -4, strong storms are possible.", timing: "Value at the hour shown on the slider." },
+  { id: "pwat", label: "Water in the air", short: "PWAT", unit: "mm", ramp: "pwat", fillAlpha: 0.8, contourStep: 0, ticks: [0, 8, 15, 22, 30, 40, 55],
+    definition: "Precipitable water: all the water vapour in the air above a spot, as the depth of rain it would make if it all fell. Above about 30 mm in the UK means heavy-rain potential.", timing: "Value at the hour shown on the slider." },
+  { id: "jet", label: "Jet stream (250 hPa)", short: "Jet", unit: "mph", ramp: "jet", fillAlpha: 0.8, contourStep: 0, ticks: [40, 70, 100, 130, 160, 190, 220],
+    definition: "Wind about 10 km up, where the jet stream flows. It steers lows and highs; a strong jet heading at the UK often brings stormy, unsettled weather.", timing: "Value at the hour shown on the slider." },
+  { id: "z850", label: "850 hPa height", short: "Z850", unit: "dam", ramp: "z850", fillAlpha: 0.75, contourStep: 3, ticks: [120, 126, 132, 138, 144, 150, 156, 162],
+    definition: "Height of the 850 hPa level (about 1.5 km), lines every 3 dam. Like a pressure chart a bit above the ground: lows and highs without the ground's friction.", timing: "Value at the hour shown on the slider." },
+  { id: "freezing", label: "Freezing level", short: "0 °C level", unit: "m", ramp: "freezing", fillAlpha: 0.8, contourStep: 0, ticks: [0, 300, 600, 1000, 1500, 2500, 4000],
+    definition: "The height above sea level where the air drops to 0 °C. Snow usually reaches about 300 m below it, so a freezing level under about 500 m means snow down to low ground.", timing: "Value at the hour shown on the slider." },
   {
     id: "z500",
     label: "500 hPa height",

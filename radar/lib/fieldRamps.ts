@@ -143,6 +143,57 @@ export const FIELD_RAMPS: Record<string, Stop[]> = {
     { v: 55, rgb: [240, 110, 40] },
     { v: 70, rgb: [200, 30, 90] },
   ],
+  // 29 Nov, Charts batch 2. Lifted index (°C): below 0 the air is unstable (storms), so negatives run hot.
+  lifted: [
+    { v: -10, rgb: [200, 30, 150] },
+    { v: -6, rgb: [230, 50, 45] },
+    { v: -3, rgb: [250, 160, 40] },
+    { v: 0, rgb: [240, 225, 90] },
+    { v: 3, rgb: [120, 190, 110] },
+    { v: 8, rgb: [60, 110, 170] },
+    { v: 14, rgb: [50, 55, 90] },
+  ],
+  // Precipitable water (mm): all the water in a column of air; high = heavy-rain potential.
+  pwat: [
+    { v: 0, rgb: [60, 45, 30] },
+    { v: 8, rgb: [150, 110, 60] },
+    { v: 15, rgb: [200, 200, 120] },
+    { v: 22, rgb: [90, 190, 110] },
+    { v: 30, rgb: [40, 150, 210] },
+    { v: 40, rgb: [60, 70, 200] },
+    { v: 55, rgb: [150, 40, 190] },
+  ],
+  // 250 hPa jet stream (mph): calm grey → blue → green → yellow → red → magenta in the core.
+  jet: [
+    { v: 40, rgb: [60, 70, 90] },
+    { v: 70, rgb: [60, 120, 200] },
+    { v: 100, rgb: [60, 190, 170] },
+    { v: 130, rgb: [170, 215, 70] },
+    { v: 160, rgb: [250, 190, 40] },
+    { v: 190, rgb: [230, 70, 45] },
+    { v: 220, rgb: [200, 40, 170] },
+  ],
+  // Freezing level (m): low = snow down to hills or lower (blues/white), high = mild (greens → oranges).
+  freezing: [
+    { v: 0, rgb: [240, 240, 255] },
+    { v: 300, rgb: [170, 150, 235] },
+    { v: 600, rgb: [90, 120, 220] },
+    { v: 1000, rgb: [50, 170, 210] },
+    { v: 1500, rgb: [90, 195, 110] },
+    { v: 2500, rgb: [220, 210, 70] },
+    { v: 4000, rgb: [240, 130, 45] },
+  ],
+  // 850 hPa height (dam): same colour run as 500 hPa, on 850's range.
+  z850: [
+    { v: 120, rgb: [90, 30, 120] },
+    { v: 126, rgb: [60, 60, 190] },
+    { v: 132, rgb: [40, 130, 220] },
+    { v: 138, rgb: [50, 190, 200] },
+    { v: 144, rgb: [90, 195, 100] },
+    { v: 150, rgb: [220, 215, 70] },
+    { v: 156, rgb: [245, 150, 45] },
+    { v: 162, rgb: [215, 55, 45] },
+  ],
   // Pressure (hPa): deep lows purple/blue, ~1013 green, highs yellow → red.
   pressure: [
     { v: 960, rgb: [110, 40, 160] },

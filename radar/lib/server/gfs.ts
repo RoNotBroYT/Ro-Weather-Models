@@ -26,16 +26,16 @@ import { decodeGrib2, type Grib2Field } from "./grib2";
 
 const BUCKET = "https://noaa-gfs-bdp-pds.s3.amazonaws.com";
 export const GFS_LEADS = Array.from({ length: 41 }, (_, i) => i * 3); // 0..120 h
-export type GfsLayer = "pressure" | "temperature" | "wind" | "gusts" | "cape" | "shear" | "rain" | "z500" | "t850" | "thickness" | "winter" | "winterdepth" | "snowdepth" | "cloud" | "raincloud" | "dewpoint" | "tmax" | "tmin" | "wind850";
+export type GfsLayer = "pressure" | "temperature" | "wind" | "gusts" | "cape" | "shear" | "rain" | "z500" | "t850" | "thickness" | "winter" | "winterdepth" | "snowdepth" | "cloud" | "raincloud" | "dewpoint" | "tmax" | "tmin" | "wind850" | "lifted" | "pwat" | "jet" | "z850" | "freezing";
 /**
  * Winter overview (rain/snow type fill, optional snow depth beneath, thickness + isobar lines):
  * "winter" / "winterdepth" are tile layers, "snowdepth" the snow-lying field (depth shading, lines,
  * point readout). All on RAIN_LEADS: PRATE, the categorical type fields and SNOD are in every file to +384 h.
  */
 export const WINTER_LAYERS: GfsLayer[] = ["winter", "winterdepth", "snowdepth", "raincloud"];
-export const GFS_LAYERS: GfsLayer[] = ["pressure", "temperature", "wind", "gusts", "cape", "shear", "z500", "t850", "thickness", "dewpoint", "tmax", "tmin", "wind850"];
+export const GFS_LAYERS: GfsLayer[] = ["pressure", "temperature", "wind", "gusts", "cape", "shear", "z500", "t850", "thickness", "dewpoint", "tmax", "tmin", "wind850", "lifted", "pwat", "jet", "z850", "freezing"];
 /** Layers drawn with their own contour lines (/api/gfs/contours/<layer>/…). */
-export const GFS_CONTOUR_LAYERS: GfsLayer[] = ["z500", "t850", "thickness"];
+export const GFS_CONTOUR_LAYERS: GfsLayer[] = ["z500", "t850", "thickness", "z850"];
 /**
  * Rain goes the whole way (16 days): every 3 h to +120 h, then every 6 h to +384 h. Each step is
  * the model's rain rate at that hour (GFS PRATE), in mm/h; none at +0 h.
@@ -53,6 +53,13 @@ const MSG: Record<string, string> = {
   tmax: ":TMAX:2 m above ground:",
   tmin: ":TMIN:2 m above ground:",
   u850: ":UGRD:850 mb:",
+  // Charts batch 2: lifted index, all the water in the air, the jet stream, 850 hPa height.
+  lftx: ":LFTX:surface:",
+  pwat: ":PWAT:entire atmosphere (considered as a single layer):",
+  u250: ":UGRD:250 mb:",
+  v250: ":VGRD:250 mb:",
+  z850: ":HGT:850 mb:",
+  frzl: ":HGT:0C isotherm:",
   v850: ":VGRD:850 mb:",
   u10: ":UGRD:10 m above ground:",
   v10: ":VGRD:10 m above ground:",
@@ -195,6 +202,20 @@ export function gfsLayer(run: number, lead: number, layer: GfsLayer): Promise<Gl
           return map1(await raw(run, lead, "tmin").catch(() => raw(run, lead, "t2m")), (v) => v - 273.15);
         case "wind850": {
           const [u, v] = await Promise.all([raw(run, lead, "u850"), raw(run, lead, "v850")]);
+          const out = new Float32Array(u.values.length);
+          for (let i = 0; i < out.length; i++) out[i] = Math.hypot(u.values[i], v.values[i]) * MS_TO_MPH;
+          return { values: out, ni: u.ni, nj: u.nj };
+        }
+        case "lifted":
+          return raw(run, lead, "lftx");
+        case "pwat":
+          return raw(run, lead, "pwat");
+        case "freezing":
+          return map1(await raw(run, lead, "frzl"), (v) => Math.max(0, v));
+        case "z850":
+          return map1(await raw(run, lead, "z850"), (v) => v / 10);
+        case "jet": {
+          const [u, v] = await Promise.all([raw(run, lead, "u250"), raw(run, lead, "v250")]);
           const out = new Float32Array(u.values.length);
           for (let i = 0; i < out.length; i++) out[i] = Math.hypot(u.values[i], v.values[i]) * MS_TO_MPH;
           return { values: out, ni: u.ni, nj: u.nj };
