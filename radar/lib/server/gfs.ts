@@ -23,6 +23,7 @@
  * that hour). Model forecast, not observation.
  */
 import { decodeGrib2, type Grib2Field } from "./grib2";
+import { ecRaw, EC_LEADS, latestEcRun, type EcModel } from "./ecmwf";
 
 const BUCKET = "https://noaa-gfs-bdp-pds.s3.amazonaws.com";
 export const GFS_LEADS = Array.from({ length: 41 }, (_, i) => i * 3); // 0..120 h
@@ -115,6 +116,7 @@ const trim = (m: Map<string, unknown>, max: number) => {
  * lead means every step on the slider exists). Checked, not assumed.
  */
 export async function latestGfsRun(): Promise<number | null> {
+  if (SOURCE !== "gfs") return latestEcRun(SOURCE);
   if (g.__gfsRun && Date.now() - g.__gfsRun.at < 10 * 60_000) return g.__gfsRun.run;
   const newest = Math.floor(Date.now() / 21_600_000) * 21_600_000;
   const cands = Array.from({ length: 5 }, (_, i) => newest - i * 21_600_000);
@@ -148,7 +150,71 @@ function idx(run: number, lead: number): Promise<string[]> {
   return p;
 }
 
+/**
+ * Which model the chart fields come from (owner, 29 Nov: a model picker). "gfs" reads NOAA's files as before; "ifs" and
+ * "aifs" read ECMWF's open data (lib/server/ecmwf.ts), turned into the same fields and units, so every chart, line
+ * and colour scale is drawn by the same code. Set once per process (the chart job runs one model per step).
+ */
+export type ChartModel = "gfs" | EcModel;
+export let SOURCE: ChartModel = "gfs";
+export function setSource(m: ChartModel) { SOURCE = m; }
+/** The fields each ECMWF model does NOT have (those charts are not offered for it). */
+export const MISSING: Record<ChartModel, GfsLayer[]> = {
+  gfs: [],
+  ifs: ["lifted", "freezing"],
+  aifs: ["lifted", "freezing", "gusts", "cape", "tmax", "tmin", "winter", "winterdepth", "snowdepth", "shear"],
+};
+async function ecField(run: number, lead: number, name: Raw): Promise<GlobalGrid> {
+  const m = SOURCE as EcModel;
+  const scale = (a: GlobalGrid, k: number, add = 0): GlobalGrid => { const o = new Float32Array(a.values.length); for (let i = 0; i < o.length; i++) o[i] = a.values[i] * k + add; return { values: o, ni: a.ni, nj: a.nj }; };
+  const six = EC_LEADS[m].includes(lead) && lead > 144 ? 6 : 3;
+  switch (name) {
+    case "prmsl": return ecRaw(m, run, lead, "msl");
+    case "t2m": return ecRaw(m, run, lead, "2t");
+    case "dpt2m": return ecRaw(m, run, lead, "2d");
+    case "u10": return ecRaw(m, run, lead, "10u");
+    case "v10": return ecRaw(m, run, lead, "10v");
+    case "gust": return ecRaw(m, run, lead, "10fg");
+    case "cape": return ecRaw(m, run, lead, "mucape");
+    case "tmax": return ecRaw(m, run, lead, six === 6 ? "mx2t6" : "mx2t3");
+    case "tmin": return ecRaw(m, run, lead, six === 6 ? "mn2t6" : "mn2t3");
+    case "pwat": return ecRaw(m, run, lead, "tcwv");
+    case "tcdc": { const a = await ecRaw(m, run, lead, "tcc"); let mx = 0; for (const v of a.values) mx = Math.max(mx, v); return mx <= 1.01 ? scale(a, 100) : a; }
+    case "snod": {   // water equivalent (m) -> depth (m), using the snow's density where the model gives it
+      const sd = await ecRaw(m, run, lead, "sd");
+      const rsn = m === "ifs" ? await ecRaw(m, run, lead, "rsn").catch(() => null) : null;
+      const o = new Float32Array(sd.values.length);
+      for (let i = 0; i < o.length; i++) o[i] = sd.values[i] * 1000 / Math.max(50, rsn ? rsn.values[i] : 150);
+      return { values: o, ni: sd.ni, nj: sd.nj };
+    }
+    case "prate": {
+      if (m === "ifs") return ecRaw(m, run, lead, "tprate");
+      // AIFS gives the total since the start (mm): the rate is the last step's share.
+      const steps = EC_LEADS[m]; const k = steps.indexOf(lead);
+      if (k <= 0) return scale(await ecRaw(m, run, steps[1], "tp"), 0);
+      const [a, b] = await Promise.all([ecRaw(m, run, lead, "tp"), ecRaw(m, run, steps[k - 1], "tp")]);
+      const o = new Float32Array(a.values.length), dt = (lead - steps[k - 1]) * 3600;
+      for (let i = 0; i < o.length; i++) o[i] = Math.max(0, a.values[i] - b.values[i]) / dt;
+      return { values: o, ni: a.ni, nj: a.nj };
+    }
+    case "crain": case "csnow": case "cfrzr": case "cicep": {
+      // IFS precipitation type codes: 1 rain, 3 freezing rain, 5 snow, 6 wet snow, 7 rain and snow, 8 ice pellets, 12 freezing drizzle.
+      const want: Record<string, number[]> = { crain: [1, 7], csnow: [5, 6], cfrzr: [3, 12], cicep: [8] };
+      const t = await ecRaw(m, run, lead, "ptype");
+      const o = new Float32Array(t.values.length);
+      for (let i = 0; i < o.length; i++) o[i] = want[name].includes(Math.round(t.values[i])) ? 1 : 0;
+      return { values: o, ni: t.ni, nj: t.nj };
+    }
+    default: {
+      const pl: Record<string, string> = { u500: "u@500", v500: "v@500", z500: "gh@500", z1000: "gh@1000", t850: "t@850", u850: "u@850", v850: "v@850", u250: "u@250", v250: "v@250", z850: "gh@850" };
+      if (pl[name]) return ecRaw(m, run, lead, pl[name]);
+      throw new Error(`ECMWF ${m}: no ${name}`);
+    }
+  }
+}
+
 function raw(run: number, lead: number, name: Raw): Promise<GlobalGrid> {
+  if (SOURCE !== "gfs") return ecField(run, lead, name);
   const key = `${run}|${lead}|${name}`;
   let p = rawCache.get(key);
   if (!p) {
@@ -179,7 +245,7 @@ const MS_TO_KT = 1.943844;
 
 /** One drawable layer at one forecast hour, in the units listed at the top. */
 export function gfsLayer(run: number, lead: number, layer: GfsLayer): Promise<GlobalGrid> {
-  const key = `${run}|${lead}|${layer}`;
+  const key = `${SOURCE}|${run}|${lead}|${layer}`;
   let p = layerCache.get(key);
   if (!p) {
     p = (async (): Promise<GlobalGrid> => {
@@ -277,9 +343,10 @@ export async function gfsWindUV(run: number, lead: number): Promise<[GlobalGrid,
 
 /** Bilinear sample at lat/lon (any longitude; wraps round the globe). NaN outside. */
 export function sampleGlobal(f: GlobalGrid, lat: number, lon: number): number {
-  const y = (90 - lat) / 0.5;
+  const res = 360 / f.ni;                         // 0.5 deg for GFS, 0.25 for ECMWF
+  const y = (90 - lat) / res;
   if (y < 0 || y > f.nj - 1) return NaN;
-  const x = ((((lon % 360) + 360) % 360) / 0.5);
+  const x = ((((lon % 360) + 360) % 360) / res);
   const x0 = Math.floor(x), y0 = Math.min(Math.floor(y), f.nj - 2);
   const x1 = (x0 + 1) % f.ni;
   const tx = x - x0, ty = y - y0;
@@ -316,9 +383,10 @@ const cr = (p0: number, p1: number, p2: number, p3: number, t: number) =>
  * cores keep their peak and dry areas stay dry. Drawing only; readouts use sampleGlobal.
  */
 export function sampleGlobalSmooth(f: GlobalGrid, lat: number, lon: number): number {
-  const y = (90 - lat) / 0.5;
+  const res = 360 / f.ni;                         // 0.5 deg for GFS, 0.25 for ECMWF
+  const y = (90 - lat) / res;
   if (y < 0 || y > f.nj - 1) return NaN;
-  const x = ((((lon % 360) + 360) % 360) / 0.5);
+  const x = ((((lon % 360) + 360) % 360) / res);
   const x0 = Math.floor(x), y0 = Math.min(Math.floor(y), f.nj - 2);
   const tx = x - x0, ty = y - y0;
   const v = f.values;

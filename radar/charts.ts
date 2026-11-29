@@ -16,8 +16,15 @@
 import { d1On, hold, flush, putFile } from "./d1";
 import { S3Client, PutObjectCommand, GetObjectCommand, ListObjectVersionsCommand, DeleteObjectsCommand } from "@aws-sdk/client-s3";
 import { kvGet, kvPut } from "./kv";
-import { latestGfsRun, GFS_LEADS, RAIN_LEADS } from "./lib/server/gfs";
+import { latestGfsRun, GFS_LEADS, RAIN_LEADS, setSource, MISSING, type ChartModel } from "./lib/server/gfs";
+import { EC_LEADS } from "./lib/server/ecmwf";
+// Owner, 29 Nov: a model picker. CHART_MODEL picks the model this step draws (the workflow runs one step per model):
+// gfs -> files under gfs/ (as before), ifs (ECMWF's main model) -> ecmwf/, aifs (ECMWF's AI model) -> aifs/.
+const MODEL = (process.env.CHART_MODEL || "gfs") as ChartModel;
+setSource(MODEL);
+const P = MODEL === "gfs" ? "gfs" : MODEL === "ifs" ? "ecmwf" : "aifs";
 import { renderGfsTile, gfsIsobars, gfsContours, gfsWindGrid } from "./lib/server/gfsRender";
+import { fieldFile, FIELD_AREA, FIELD_RANGE } from "./lib/server/fields";
 
 const s3 = new S3Client({
   region: process.env.R2_REGION ?? "auto",
@@ -35,16 +42,18 @@ const put = async (Key: string, body: Buffer | string, type: string, maxAge = 86
   // run list and done lists stay in KV as before.
   if (!local && d1On) {
     if (Buffer.isBuffer(body) && hold(Key, body)) return;
-    if (/^gfs\/(isobars|contours|windgrid)\//.test(Key)) return putFile(Key, body, 36);
+    if (/^(gfs|ecmwf|aifs)\/(isobars|contours|windgrid)/.test(Key) || /^(ecmwf|aifs)\/meta\.json$|^done-charts-(ecmwf|aifs)-|^fields\//.test(Key)) return putFile(Key, body, 36);
   }
   // The chart run and the done list go to KV too (the Worker reads them from there).
-  if (!local && (Key === "gfs/meta.json" || /^done-/.test(Key))) await kvPut(Key, body);
+  if (!local && (Key === "gfs/meta.json" || /^done-charts-\d/.test(Key))) await kvPut(Key, body);   // GFS only: KV's 1,000 free writes a day
   if (local) { await fs.mkdir(`out/${Key}`.replace(/\/[^/]+$/, ""), { recursive: true }); return void (await fs.writeFile(`out/${Key}`, body)); }
   await s3.send(new PutObjectCommand({ Bucket, Key, Body: body, ContentType: type, CacheControl: maxAge ? `public, max-age=${maxAge}${maxAge >= 86400 ? ", immutable" : ""}` : "no-store" }));
 };
 const getJson = async <T,>(Key: string, fallback: T): Promise<T> => {
   try {
     if (local) return JSON.parse(await fs.readFile(`out/${Key}`, "utf8"));
+    // The ECMWF models keep their run and done lists in D1 only (read back through the Worker): no KV, no Backblaze.
+    if (MODEL !== "gfs") { const r = await fetch(`https://radar.ro-weather.app/${Key}?n=${Date.now()}`, { signal: AbortSignal.timeout(15_000) }); return r.ok ? await r.json() : fallback; }
     const k = await kvGet(Key);
     if (k) return JSON.parse(k);
     return JSON.parse(await (await s3.send(new GetObjectCommand({ Bucket, Key }))).Body!.transformToString());
@@ -58,14 +67,20 @@ const SQ: [number, number, number][] = [];
 for (const [z, x0, x1, y0, y1] of AREA) for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) SQ.push([z, x, y]);
 
 // The page's visible layers, by the tile layer each one draws (lib/chartLayers.ts).
-const TILE_LAYERS = ["pressure", "wind", "gusts", "temperature", "cape", "shear", "z500", "t850", "thickness", "raincloud", "winterdepth", "dewpoint", "tmax", "tmin", "wind850", "lifted", "pwat", "jet", "z850", "freezing"] as const;
+const TILE_LAYERS_ALL = ["pressure", "wind", "gusts", "temperature", "cape", "shear", "z500", "t850", "thickness", "raincloud", "winterdepth", "dewpoint", "tmax", "tmin", "wind850", "lifted", "pwat", "jet", "z850", "freezing"] as const;
+const TILE_LAYERS = TILE_LAYERS_ALL.filter((l) => !MISSING[MODEL].includes(l as never) && !(MODEL === "aifs" && (l === "raincloud" ? false : false)));
 // Rain/winter only to +120 h like the rest (to +384 h was most of the space: free cap is 10 GB).
-const RAIN_SHORT = RAIN_LEADS.filter((l) => l <= 120);
-const leadsFor = (l: string) => (l === "raincloud" || l === "winterdepth" ? RAIN_SHORT : GFS_LEADS);
-const ALL_LEADS = [...new Set([...GFS_LEADS, ...RAIN_SHORT])].sort((a, b) => a - b);
+// The longest each model offers (owner): GFS charts to 5 days (rain overview too), ECMWF to 15 days.
+const MODEL_LEADS = MODEL === "gfs" ? GFS_LEADS : EC_LEADS[MODEL];
+const RAIN_SHORT = MODEL === "gfs" ? RAIN_LEADS.filter((l) => l <= 120) : MODEL_LEADS.filter((l) => l > 0);
+const leadsFor = (l: string) => (l === "raincloud" || l === "winterdepth" ? RAIN_SHORT : MODEL_LEADS);
+const ALL_LEADS = [...new Set([...MODEL_LEADS, ...RAIN_SHORT])].sort((a, b) => a - b);
+// The charts sent as data files: the tile charts' own fields (the overviews are built on the phone from rain, cloud,
+// temperature, pressure, thickness and snow depth).
+const FIELD_LAYERS = new Set<string>([...TILE_LAYERS.filter((l) => l !== "raincloud" && l !== "winterdepth"), "rain", "cloud", ...(MISSING[MODEL].includes("snowdepth" as never) ? [] : ["snowdepth"])]);
 
 // Snow on the ground, once a day (NOAA IMS, see snowcover.ts): a see-through picture for the maps.
-if (!local && d1On) try {
+if (!local && d1On && MODEL === "gfs") try {
   const have = await fetch("https://radar.ro-weather.app/snowcover/latest.json", { signal: AbortSignal.timeout(15_000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   const { latestIms, snowPicture, BOUNDS } = await import("./snowcover");
   const ims = await latestIms();
@@ -77,11 +92,11 @@ if (!local && d1On) try {
 } catch (e) { console.warn("snow cover", String(e).slice(0, 160)); }
 
 const run = await latestGfsRun();
-if (run == null) { console.log("no complete GFS run found"); process.exit(0); }
+if (run == null) { console.log(`no complete ${MODEL} run found`); process.exit(0); }
 
 type Meta = { run: number; leads: number[]; rainLeads: number[]; ready: number[]; source: string; prev?: number };
-const meta = await getJson<Meta | null>("gfs/meta.json", null);
-const DONE = `done-charts-${run}.json`;
+const meta = await getJson<Meta | null>(`${P}/meta.json`, null);
+const DONE = MODEL === "gfs" ? `done-charts-${run}.json` : `done-charts-${P}-${run}.json`;
 // "d1" marks a list whose files are in D1; an older one (files in Backblaze) starts afresh.
 const done = new Set(await getJson<string[]>(DONE, []).then((l) => (!local && d1On && !l.includes("d1") ? [] : l)));
 if (!local && d1On) done.add("d1");
@@ -107,56 +122,66 @@ async function group(key: string, work: () => Promise<void>) {
 for (const lead of ALL_LEADS) {
   if (out()) break;
   const jsonJobs: (() => Promise<void>)[] = [];
-  jsonJobs.push(() => group(`iso/${lead}`, async () => put(`gfs/isobars/${run}/${lead}.json`, JSON.stringify(await gfsIsobars(run, lead)), "application/json")));
-  if (GFS_LEADS.includes(lead)) {
-    jsonJobs.push(() => group(`wind/${lead}`, async () => put(`gfs/windgrid/${run}/${lead}.json`, JSON.stringify(await gfsWindGrid(run, lead)), "application/json")));
-    for (const c of ["z500", "t850", "thickness"])
-      jsonJobs.push(() => group(`con/${c}/${lead}`, async () => put(`gfs/contours/${c}/${run}/${lead}.json`, JSON.stringify(await gfsContours(run, lead, c)), "application/json")));
+  jsonJobs.push(() => group(`iso/${lead}`, async () => put(`${P}/isobars/${run}/${lead}.json`, JSON.stringify(await gfsIsobars(run, lead)), "application/json")));
+  if (MODEL_LEADS.includes(lead)) {
+    jsonJobs.push(() => group(`wind/${lead}`, async () => put(`${P}/windgrid/${run}/${lead}.json`, JSON.stringify(await gfsWindGrid(run, lead)), "application/json")));
+    for (const c of ["z500", "t850", "thickness", "z850"])
+      jsonJobs.push(() => group(`con/${c}/${lead}`, async () => put(`${P}/contours/${c}/${run}/${lead}.json`, JSON.stringify(await gfsContours(run, lead, c)), "application/json")));
   }
   if (RAIN_SHORT.includes(lead)) {
-    jsonJobs.push(() => group(`con/snowdepth/${lead}`, async () => put(`gfs/contours/snowdepth/${run}/${lead}.json`, JSON.stringify(await gfsContours(run, lead, "snowdepth")), "application/json")));
-    if (!GFS_LEADS.includes(lead)) jsonJobs.push(() => group(`con/thickness/${lead}`, async () => put(`gfs/contours/thickness/${run}/${lead}.json`, JSON.stringify(await gfsContours(run, lead, "thickness")), "application/json")));
+    jsonJobs.push(() => group(`con/snowdepth/${lead}`, async () => put(`${P}/contours/snowdepth/${run}/${lead}.json`, JSON.stringify(await gfsContours(run, lead, "snowdepth")), "application/json")));
+    if (!MODEL_LEADS.includes(lead)) jsonJobs.push(() => group(`con/thickness/${lead}`, async () => put(`${P}/contours/thickness/${run}/${lead}.json`, JSON.stringify(await gfsContours(run, lead, "thickness")), "application/json")));
   }
   await pool(jsonJobs, 3);
+  // 29 Nov (owner: charts drawn on the phone): one small data file per chart for this hour (every model).
+  const fieldLayers = [...FIELD_LAYERS].filter((l) => !(["rain", "cloud", "snowdepth"].includes(l)) || RAIN_SHORT.includes(lead) || MODEL !== "gfs");
+  await pool(fieldLayers.map((l) => () => group(`field/${l}/${lead}`, async () => {
+    if (!leadsFor(l).includes(lead) && !MODEL_LEADS.includes(lead)) return;
+    await put(`fields/${P}/${run}/${lead}/${l}.png`, await fieldFile(l as never, run, lead), "image/png");
+  })), 4);
+  // The ECMWF models are drawn only on the phone (the pictures at every zoom would not fit in the free space).
+  if (MODEL !== "gfs") continue;
   for (const l of TILE_LAYERS) {
     if (!leadsFor(l).includes(lead)) continue;
     await group(`tile/${l}/${lead}`, () => pool(SQ.map(([z, x, y]) => async () => {
       const buf = await renderGfsTile(l, run, lead, z, x, y, 2, false);
-      await put(`gfs/tile/${l}/${run}/${lead}/${z}/${x}/${y}.webp`, buf, "image/webp");
+      await put(`${P}/tile/${l}/${run}/${lead}/${z}/${x}/${y}.webp`, buf, "image/webp");
       drawn++;
     }), 8).then(async () => {
       if (local || !d1On || out()) return;
-      await flush(`gfs/tile/${l}/${run}/${lead}`, 36).catch((e) => { failed++; console.warn(String(e).slice(0, 160)); });
+      await flush(`${P}/tile/${l}/${run}/${lead}`, 36).catch((e) => { failed++; console.warn(String(e).slice(0, 160)); });
     }));
   }
 }
 
 // An hour is "ready" when every layer and line file for it is saved.
-const need = (lead: number) => [
+const need = (lead: number) => MODEL !== "gfs" ? [...FIELD_LAYERS].map((l) => `field/${l}/${lead}`) : [
   `iso/${lead}`,
-  ...(GFS_LEADS.includes(lead) ? [`wind/${lead}`, "z500", "t850", "thickness"].map((c) => (c.startsWith("wind") ? c : `con/${c}/${lead}`)) : []),
-  ...(RAIN_SHORT.includes(lead) ? [`con/snowdepth/${lead}`, ...(GFS_LEADS.includes(lead) ? [] : [`con/thickness/${lead}`])] : []),
+  ...(MODEL_LEADS.includes(lead) ? [`wind/${lead}`, "z500", "t850", "thickness", "z850"].map((c) => (c.startsWith("wind") ? c : `con/${c}/${lead}`)) : []),
+  ...(RAIN_SHORT.includes(lead) ? [`con/snowdepth/${lead}`, ...(MODEL_LEADS.includes(lead) ? [] : [`con/thickness/${lead}`])] : []),
   ...TILE_LAYERS.filter((l) => leadsFor(l).includes(lead)).map((l) => `tile/${l}/${lead}`),
 ];
 const ready = ALL_LEADS.filter((ld) => need(ld).every((k) => done.has(k)));
 await put(DONE, JSON.stringify([...done]), "application/json", 0);
 
 // Switch the page to the new run once its first day is there (until then it keeps the old run).
-const firstDay = GFS_LEADS.filter((l) => l <= 24);
+const firstDay = MODEL_LEADS.filter((l) => l <= 24);
 const switchNow = !meta || meta.run === run || firstDay.every((l) => ready.includes(l));
 if (switchNow) {
   const prev = meta && meta.run !== run ? meta.run : meta?.prev;
-  await put("gfs/meta.json", JSON.stringify({ run, leads: GFS_LEADS, rainLeads: RAIN_SHORT, ready, prev, source: "NOAA GFS 0.5° (open data on AWS) — model forecast, not observation" } satisfies Meta), "application/json", 60);
+  const source = MODEL === "gfs" ? "NOAA GFS 0.5° (open data on AWS) — model forecast, not observation"
+    : MODEL === "ifs" ? "ECMWF IFS open data, 0.25° (CC BY 4.0) — model forecast, not observation" : "ECMWF AIFS open data, 0.25° (CC BY 4.0) — model forecast, not observation";
+  await put(`${P}/meta.json`, JSON.stringify({ run, leads: MODEL_LEADS, rainLeads: RAIN_SHORT, ready, prev, source, model: MODEL, layers: TILE_LAYERS, fields: [...FIELD_LAYERS], area: FIELD_AREA, ranges: FIELD_RANGE } satisfies Meta & Record<string, unknown>), "application/json", 60);
   // Keep only the run on show: every other chart run is deleted (free storage is 10 GB, shared with radar).
   // Only when a NEW run goes on show (4 times a day): listing the bucket counts against
   // Backblaze's free daily transaction cap, and doing it every 5 minutes used it up (15 Nov).
-  if (!local && meta && meta.run !== run) await deleteOldRuns(new Set([run]));
+  if (!local && meta && meta.run !== run && MODEL === "gfs") await deleteOldRuns(new Set([run]));   // ECMWF rows expire by themselves (30 h)
 }
-console.log(`[charts] run ${new Date(run).toISOString()}: drew ${drawn} squares, ${ready.length}/${ALL_LEADS.length} hours ready, ${failed} failed, ${Math.round((Date.now() - started) / 1000)} s`);
+console.log(`[charts ${MODEL}] run ${new Date(run).toISOString()}: drew ${drawn} squares, ${ready.length}/${ALL_LEADS.length} hours ready, ${failed} failed, ${Math.round((Date.now() - started) / 1000)} s`);
 
 async function deleteOldRuns(keep: Set<number>) {
   let n = 0;
-  for (const Prefix of ["gfs/tile/", "gfs/isobars/", "gfs/contours/", "gfs/windgrid/", "done-charts-"]) {
+  for (const Prefix of [`${P}/tile/`, `${P}/isobars/`, `${P}/contours/`, `${P}/windgrid/`, MODEL === "gfs" ? "done-charts-1" : `done-charts-${P}-`]) {
     let km: string | undefined, vm: string | undefined;
     do {
       const r = await s3.send(new ListObjectVersionsCommand({ Bucket, Prefix, KeyMarker: km, VersionIdMarker: vm, MaxKeys: 1000 }));

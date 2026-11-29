@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [radar, forecast, sat, lightning, charts]
+        part: [radar, forecast, sat, lightning, charts, ecmwf, aifs]   # 29 Nov: ECMWF IFS and AIFS charts (data files for the app)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
@@ -35,7 +35,7 @@ jobs:
           path: radar/dem-cache
           key: dem-v2
       # ecCodes reads DWD's ICON-EU files (rain / sleet / snow by wet-bulb, see lib/server/wetbulb.ts).
-      - if: matrix.part == 'radar' || matrix.part == 'forecast'
+      - if: matrix.part == 'radar' || matrix.part == 'forecast' || matrix.part == 'ecmwf' || matrix.part == 'aifs'
         run: sudo apt-get install -y -qq libeccodes-tools > /dev/null
       - name: Draw and upload
         env:
@@ -53,7 +53,7 @@ jobs:
           RW_PATIENT: "1"
           EUMETSAT_KEY: ${{ secrets.EUMETSAT_KEY }}
           EUMETSAT_SECRET: ${{ secrets.EUMETSAT_SECRET }}
-        run: if [ "$PART" = charts ]; then bun charts.ts; else bun predraw.ts; fi
+        run: if [ "$PART" = charts ]; then bun charts.ts; elif [ "$PART" = ecmwf ]; then CHART_MODEL=ifs bun charts.ts; elif [ "$PART" = aifs ]; then CHART_MODEL=aifs bun charts.ts; else bun predraw.ts; fi
       # Keep the site's next-hour rain service warm (owner, 19 Nov: the app's rain card waited 6 s
       # after a quiet spell; warm, it answers in about 0.5 s). One small request every 5 minutes.
       - if: matrix.part == 'radar'

@@ -1,0 +1,39 @@
+/**
+ * Owner, 29 Nov: charts are drawn on the phone. For each model, run, hour and chart, one small data file of the field
+ * itself (no colours) over Europe and the North Atlantic, at the model's own detail; the app colours it, smooths it
+ * and draws the lines on the graphics chip. 16-bit values in red (high byte) and green (low byte) of a lossless WebP:
+ * value = lo + (red * 256 + green) / 65535 * (hi - lo); blue = 255 where there is a value (0 = none).
+ */
+import { gfsLayer, type GfsLayer } from "./gfs";
+import { createCanvas } from "@napi-rs/canvas";
+
+/** Europe + North Atlantic + a margin (lows forming over Newfoundland, the Mediterranean, Scandinavia). */
+export const FIELD_AREA = { north: 75, south: 25, west: -65, east: 45 } as const;
+/** Fixed value range per chart (the app reads it from the meta file): wide enough never to clip. */
+export const FIELD_RANGE: Record<string, [number, number]> = {
+  pressure: [920, 1070], temperature: [-60, 55], dewpoint: [-70, 40], tmax: [-60, 55], tmin: [-60, 55], t850: [-50, 40],
+  wind: [0, 150], gusts: [0, 200], wind850: [0, 200], jet: [0, 300], cape: [0, 8000], shear: [0, 120], lifted: [-20, 50],
+  pwat: [0, 90], z500: [460, 610], z850: [90, 180], thickness: [480, 600], freezing: [0, 6500], rain: [0, 60],
+  cloud: [0, 100], snowdepth: [0, 500],
+};
+
+export async function fieldFile(layer: GfsLayer, run: number, lead: number): Promise<Buffer> {
+  const g = await gfsLayer(run, lead, layer);
+  const res = 360 / g.ni, [lo, hi] = FIELD_RANGE[layer] ?? [0, 1];
+  const A = FIELD_AREA;
+  const W = Math.round((A.east - A.west) / res) + 1, H = Math.round((A.north - A.south) / res) + 1;
+  const c = createCanvas(W, H), ctx = c.getContext("2d"), img = ctx.createImageData(W, H);
+  for (let y = 0; y < H; y++) {
+    const row = Math.round((90 - (A.north - y * res)) / res);
+    for (let x = 0; x < W; x++) {
+      const lon = A.west + x * res, col = Math.round((((lon % 360) + 360) % 360) / res) % g.ni;
+      const v = g.values[row * g.ni + col], o = (y * W + x) * 4;
+      if (!(v === v)) continue;
+      // 4,096 steps (12 bits) is finer than any model is accurate (pressure: 0.04 hPa) and packs far smaller.
+      const q = Math.round(Math.max(0, Math.min(1, (v - lo) / (hi - lo))) * 4095) * 16;
+      img.data[o] = q >> 8; img.data[o + 1] = q & 255; img.data[o + 2] = 255; img.data[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return Buffer.from(await c.encode("png"));
+}

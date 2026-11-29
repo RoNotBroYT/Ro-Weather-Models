@@ -29,12 +29,14 @@ const B = 16;
 const PICT = /^((?:tile|nowcast|s3|gfs\/tile)\/.+)\/(\d+)\/(\d+)\/(\d+)(@2x)?\.webp$/;
 // Which of the eight databases a row lives in: two per kind, chosen by the row's own key.
 function shard(env, k) {
+  // 29 Nov: the charts' data files (and the ECMWF run lists) have their own database: the first, empty one ("DB").
+  if (/^(fields\/|ecmwf\/|aifs\/|done-charts-(ecmwf|aifs)-|lists\/done-charts-(ecmwf|aifs)-)/.test(k) && env.DB) return env.DB;
   const kind = k.startsWith("tile/") ? 0 : k.startsWith("nowcast/") ? 1 : k.startsWith("s3/") ? 2 : 3;
   let h = 2166136261;
   for (let i = 0; i < k.length; i++) { h ^= k.charCodeAt(i); h = Math.imul(h, 16777619); }
   return env["T" + (kind * 2 + ((h >>> 0) & 1))];
 }
-const ALL = (env) => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => env["T" + i]).filter(Boolean);
+const ALL = (env) => [...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => env["T" + i]), env.DB].filter(Boolean);
 
 async function fromD1(env, key, ctx) {
   const m = PICT.exec(key);
@@ -186,16 +188,18 @@ export default {
     }
     // Chart line files and wind grids, stored whole in D1 under their own address.
     // 24 Nov: + each radar frame's ready-made world / Europe / UK pictures ("tile/<t>/sheet4.webp").
-    if (env.T0 && (/^(gfs\/(isobars|contours|windgrid)|lightning|snowcover|cells)\//.test(key) || /^(tile|nowcast)\/[\d/]+\/sheet\d\.webp$/.test(key))) {
+    if (env.T0 && (/^((gfs|ecmwf|aifs)\/(isobars|contours|windgrid)|lightning|snowcover|cells|fields)\//.test(key) || /^(ecmwf|aifs)\/meta\.json$|^done-charts-(ecmwf|aifs)-/.test(key) || /^(tile|nowcast)\/[\d/]+\/sheet\d\.webp$/.test(key))) {
       const row = await shard(env, key).prepare("SELECT data FROM tiles WHERE k = ? AND part = 0").bind(key).first().catch(() => null);
       if (row) {
         // Live lightning changes every 20 s, its list every 5 min, the newest storm cells every 5 min; the rest never changes.
-        const age = key === "lightning/live.json" || key === "cells/latest.json" ? "public, max-age=15" : key === "lightning/index.json" ? "public, max-age=60" : key.startsWith("snowcover/") ? "public, max-age=1800" : "public, max-age=86400, immutable";
+        const age = /^(ecmwf|aifs)\/meta\.json$|^done-charts-/.test(key) ? "public, max-age=30" : key === "lightning/live.json" || key === "cells/latest.json" ? "public, max-age=15" : key === "lightning/index.json" ? "public, max-age=60" : key.startsWith("snowcover/") ? "public, max-age=1800" : "public, max-age=86400, immutable";
         res = new Response(new Uint8Array(row.data), { status: 200, headers: { "Access-Control-Allow-Origin": "*", "Cache-Control": age, "Content-Type": key.endsWith(".png") ? "image/png" : key.endsWith(".webp") ? "image/webp" : "application/json" } });
         ctx.waitUntil(cache.put(cacheKey, res.clone()));
         return res;
       }
     }
+    // 29 Nov: the ECMWF charts and every chart data file live only in D1; not there = not drawn yet (never ask Backblaze).
+    if (/^(fields|ecmwf|aifs)\/|^done-charts-(ecmwf|aifs)-/.test(key)) return new Response("not drawn yet", { status: 404, headers: { "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=30" } });
     let a = await authorize(env);
     const path = `${a.url}/file/${env.B2_BUCKET}/${key.split("/").map(encodeURIComponent).join("/")}`;
     let b = await fetch(path, { headers: { Authorization: a.token } });
