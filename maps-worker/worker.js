@@ -153,6 +153,8 @@ export default {
     const url = new URL(req.url);
     // Free-limit check (radar/health.ts): each shard's size, from D1's own answer.
     if (url.pathname === "/_budget" && env.DB) {
+      // 29 Nov security check: key needed (it showed everyone how close each part is to its daily cut-off).
+      if (!env.PUT_KEY || req.headers.get("x-put-key") !== env.PUT_KEY) return new Response("no", { status: 403 });
       const day = new Date().toISOString().slice(0, 10);
       const r = await env.DB.prepare("SELECT part, n FROM budget WHERE day = ?").bind(day).all().catch(() => ({ results: [] }));
       return new Response(JSON.stringify({ day, share: SHARE, used: Object.fromEntries(r.results.map((x) => [x.part, x.n])) }), { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
@@ -245,9 +247,16 @@ export default {
     h.set("Access-Control-Allow-Origin", "*");
     h.set("Content-Type", b.headers.get("Content-Type") ?? "application/octet-stream");
     if (!b.ok) {
-      // Never keep a failure in Cloudflare's cache (a 502 was being served for hours, 17 Nov).
+      // Never keep a real failure (a 502 was served for hours, 17 Nov). But a "not there" is kept 5 minutes at the edge
+      // (29 Nov security check): repeated asks for made-up names would otherwise each cost a Backblaze download.
+      if (b.status === 404) {
+        h.set("Cache-Control", "public, max-age=300");
+        res = new Response(null, { status: 404, headers: h });
+        ctx.waitUntil(cache.put(cacheKey, res.clone()));
+        return res;
+      }
       h.set("Cache-Control", "no-store");
-      return new Response(null, { status: b.status === 404 ? 404 : 502, headers: h });
+      return new Response(null, { status: 502, headers: h });
     } else {
       // Live files (lists, lightning) change; drawn pictures never do.
       const live = /\.(json|bin)$/.test(key);
