@@ -10,6 +10,7 @@
  *   nowcast/<t0>/<t>/<z>/<x>/<y>[@2x].webp
  * Old pictures are removed by the bucket's 2-day rule.
  */
+import "./count";
 import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 import { kvGet, kvPut } from "./kv";
 import { lonLatToGrid } from "./lib/server/operaRadar";

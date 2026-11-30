@@ -13,6 +13,7 @@
  * Space (free plan is 10 GB, shared with radar): only the run on show is kept, to +120 h;
  * older chart runs are deleted as soon as a newer one is on show (15 Nov: the cap was hit).
  */
+import "./count";
 import { d1On, hold, flush, putFile } from "./d1";
 import { S3Client, PutObjectCommand, GetObjectCommand, ListObjectVersionsCommand, DeleteObjectsCommand } from "@aws-sdk/client-s3";
 import { kvGet, kvPut } from "./kv";
