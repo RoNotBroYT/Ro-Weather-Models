@@ -15,6 +15,7 @@
  */
 import "./count";
 import { d1On, hold, flush, putFile } from "./d1";
+import * as d1 from "./d1";
 import { S3Client, PutObjectCommand, GetObjectCommand, ListObjectVersionsCommand, DeleteObjectsCommand } from "@aws-sdk/client-s3";
 import { kvGet, kvPut } from "./kv";
 import { latestGfsRun, GFS_LEADS, RAIN_LEADS, setSource, MISSING, type ChartModel } from "./lib/server/gfs";
@@ -27,6 +28,12 @@ const P = MODEL === "gfs" ? "gfs" : MODEL === "ifs" ? "ecmwf" : "aifs";
 import { renderGfsTile, gfsIsobars, gfsContours, gfsWindGrid } from "./lib/server/gfsRender";
 import { fieldFile, FIELD_AREA, FIELD_RANGE } from "./lib/server/fields";
 
+const CHART_BACKUP = `https://raw.githubusercontent.com/RoNotBroYT/Ro-Weather-Models/backup-charts-${P}`;
+const { mkdirSync, writeFileSync } = await import("node:fs");
+function chartBackup(Key: string, body: Buffer | string) {
+  try { const f = `../backup-out/${Key}`; mkdirSync(f.replace(/\/[^/]+$/, ""), { recursive: true }); writeFileSync(f, body); }
+  catch (e) { console.warn("chart backup", Key, String(e).slice(0, 120)); }
+}
 const s3 = new S3Client({
   region: process.env.R2_REGION ?? "auto",
   endpoint: process.env.R2_ENDPOINT,
@@ -40,6 +47,16 @@ const BUDGET = Number(process.env.CHART_BUDGET_MS ?? 240_000);
 
 let lastMeta = "";
 const put = async (Key: string, body: Buffer | string, type: string, maxAge = 86400) => {
+  // 1 Dec: every chart file (data files, lines, run info, done list) is also kept for the backup copy on GitHub
+  // (branch backup-charts-<model>), so charts still load when our maps service is down. GFS squares are left out.
+  if (!local && !/\/tile\//.test(Key)) {
+    chartBackup(Key, body);
+    // While our maps service refuses saves, the backup copy is the store: count the file as saved.
+    try { return await putMain(Key, body, type, maxAge); } catch (e) { if (d1.limited || /daily limit|some chart files/.test(String(e))) return; throw e; }
+  }
+  return putMain(Key, body, type, maxAge);
+};
+const putMain = async (Key: string, body: Buffer | string, type: string, maxAge = 86400) => {
   // Chart squares and line files go to D1 (17 Nov: Backblaze's free downloads ran out); the
   // run list and done lists stay in KV as before.
   if (!local && d1On) {
@@ -59,8 +76,11 @@ const getJson = async <T,>(Key: string, fallback: T): Promise<T> => {
     if (local) return JSON.parse(await fs.readFile(`out/${Key}`, "utf8"));
     // The ECMWF models keep their run and done lists in D1 only (read back through the Worker): no KV, no Backblaze.
     if (MODEL !== "gfs" || /^done-charts-/.test(Key)) {
-      const r = await fetch(`https://radar.ro-weather.app/${Key}?n=${Date.now()}`, { signal: AbortSignal.timeout(15_000) });
-      if (r.ok) return await r.json();
+      const r = await fetch(`https://radar.ro-weather.app/${Key}?n=${Date.now()}`, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
+      if (r?.ok) return await r.json();
+      // Our maps service down: the backup copy's list, so a run isn't drawn again from the start.
+      const b = await fetch(`${CHART_BACKUP}/${Key}?n=${Date.now()}`, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
+      if (b?.ok) return await b.json();
       if (MODEL !== "gfs") return fallback;          // GFS: an older list may still be in KV (the first run after the move)
     }
     const k = await kvGet(Key);
