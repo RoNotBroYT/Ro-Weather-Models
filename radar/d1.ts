@@ -38,7 +38,11 @@ const rec = (k: string, part: number, exp: number, data: Buffer) => {
   return [m, kb, t, data];
 };
 let cleaned = false;
+/** 1 Dec: once the Worker says its daily limit is reached, this run makes no more calls (it was retrying hundreds
+ *  of chart files every 5 minutes, which kept using the limit up the moment it reset). */
+export let limited = false;
 async function send(recs: Buffer[], what: string) {
+  if (limited) throw new Error(`d1 put ${what}: Worker daily limit reached, skipped`);
   // At most ~6 MB a request (big satellite frames were turned away whole), each tried 3 times.
   // About 1 MB a request (23 Nov): 6 MB ones ran past the free Worker's CPU limit and failed ("exceededResources").
   const MAX = 1_000_000;
@@ -50,13 +54,17 @@ async function send(recs: Buffer[], what: string) {
     }
     for (let a = 1; ; a++) {
       try { await sendOne(part, what); break; }
-      catch (e) { if (a >= 3) throw e; await new Promise((r) => setTimeout(r, 2000 * a)); }
+      catch (e) { if (limited || a >= 3) throw e; await new Promise((r) => setTimeout(r, 2000 * a)); }
     }
   }
 }
 async function sendOne(recs: Buffer[], what: string) {
   const r = await fetch(`https://radar.ro-weather.app/_put${cleaned ? "" : "?clean"}`, { method: "POST", headers: { "x-put-key": PUT_KEY! }, body: Buffer.concat(recs), signal: AbortSignal.timeout(60_000) });
-  if (!r.ok) throw new Error(`d1 put ${what} ${r.status} ${(await r.text()).slice(0, 200)}`);
+  if (!r.ok) {
+    const t = (await r.text()).slice(0, 200);
+    if (r.status === 429 || t.includes("1027")) { limited = true; console.warn("[d1] Worker daily limit reached: no more saves this run"); }
+    throw new Error(`d1 put ${what} ${r.status} ${t}`);
+  }
   cleaned = true;
 }
 
@@ -92,7 +100,33 @@ export async function flush(g: string, _hours?: number) {
   pending.delete(g);
 }
 
+/** 1 Dec: chart files wait here and go together, about 1 MB a request (each was its own request: ~900 a run). */
+const fileQueue: Buffer[] = [];
+let fileQueueSize = 0;
+/** A batch that failed: the run's done list must then not be saved (it would claim files that were never stored). */
+let lostFiles = false;
+const BATCHED = /^(fields|ecmwf|aifs|gfs)\//;
+export async function flushFiles() {
+  if (!fileQueue.length) return;
+  const recs = fileQueue.splice(0);
+  fileQueueSize = 0;
+  try { await send(recs, `${recs.length / 4} chart files`); }
+  catch (e) { lostFiles = true; throw e; }
+}
+
 /** A whole file (chart lines, wind grid) under its own address; kept `hours` hours. */
 export async function putFile(Key: string, body: Buffer | string, _hours?: number) {
-  await send(rec(Key, 0, Math.floor(Date.now() / 1000) + keepHours(Key) * 3600, Buffer.from(body)), Key);
+  const r = rec(Key, 0, Math.floor(Date.now() / 1000) + keepHours(Key) * 3600, Buffer.from(body));
+  if (BATCHED.test(Key) && !/meta\.json$/.test(Key)) {
+    fileQueue.push(...r);
+    fileQueueSize += r.reduce((a, b) => a + b.length, 0);
+    if (fileQueueSize >= 900_000) await flushFiles();
+    return;
+  }
+  // Lists and run info go last, after every file they point to has been saved.
+  await flushFiles();
+  if (lostFiles && /^done-/.test(Key)) throw new Error(`d1 put ${Key}: some chart files were not saved this run, list kept as it was`);
+  await send(r, Key);
 }
+// Anything still waiting when the job ends is sent then.
+process.on("beforeExit", () => { if (fileQueue.length && !limited) void flushFiles().catch((e) => console.warn("d1 final", String(e).slice(0, 150))); });
