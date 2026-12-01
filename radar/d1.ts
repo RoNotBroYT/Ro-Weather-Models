@@ -1,3 +1,4 @@
+import { backupKeep } from "./backup";
 // Drawn map pictures and chart files in Cloudflare D1, through radar.ro-weather.app/_put (17 Nov):
 // Backblaze's free 2,500 downloads a day ran out. Squares are packed 16x16 per row (one row per
 // square would be past D1's free 100,000 writes a day); see maps-worker/worker.js for the format.
@@ -116,6 +117,7 @@ export async function flushFiles() {
 
 /** A whole file (chart lines, wind grid) under its own address; kept `hours` hours. */
 export async function putFile(Key: string, body: Buffer | string, _hours?: number) {
+  backupKeep(Key, body);
   const r = rec(Key, 0, Math.floor(Date.now() / 1000) + keepHours(Key) * 3600, Buffer.from(body));
   if (BATCHED.test(Key) && !/meta\.json$/.test(Key)) {
     fileQueue.push(...r);

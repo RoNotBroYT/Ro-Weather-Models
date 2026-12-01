@@ -3,3 +3,4 @@ __pycache__/
 *.pyc
 .venv/
 radar/dem-cache/
+backup-out/

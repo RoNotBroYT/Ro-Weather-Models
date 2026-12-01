@@ -10,6 +10,9 @@ on:
 # slowest part (charts or satellite, ~7 min), so it fell 30 min behind. Now the radar part runs
 # every 5 minutes whatever the others are doing; a part still busy just skips one turn.
 
+permissions:
+  contents: write
+
 jobs:
   draw:
     # Five machines side by side: past radar frames, the forecast, satellite, lightning, charts (GFS).
@@ -54,6 +57,14 @@ jobs:
           EUMETSAT_KEY: ${{ secrets.EUMETSAT_KEY }}
           EUMETSAT_SECRET: ${{ secrets.EUMETSAT_SECRET }}
         run: if [ "$PART" = charts ]; then bun charts.ts; elif [ "$PART" = ecmwf ]; then CHART_MODEL=ifs bun charts.ts; elif [ "$PART" = aifs ]; then CHART_MODEL=aifs bun charts.ts; else bun predraw.ts; fi
+      # Backup copy (1 Dec): the essentials go to branch backup-<part>, served by raw.githubusercontent.com.
+      - name: Push backup copy
+        if: always()
+        working-directory: .
+        env:
+          PART: ${{ matrix.part }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash radar/backup-push.sh || true
       # Keep the site's next-hour rain service warm (owner, 19 Nov: the app's rain card waited 6 s
       # after a quiet spell; warm, it answers in about 0.5 s). One small request every 5 minutes.
       - if: matrix.part == 'radar'
