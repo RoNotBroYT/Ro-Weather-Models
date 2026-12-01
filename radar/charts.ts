@@ -158,7 +158,7 @@ for (const lead of ALL_LEADS) {
     for (const c of ["z500", "t850", "thickness", "z850"])
       jsonJobs.push(() => group(`con/${c}/${lead}`, async () => put(`${P}/contours/${c}/${run}/${lead}.json`, JSON.stringify(await gfsContours(run, lead, c)), "application/json")));
   }
-  if (RAIN_SHORT.includes(lead)) {
+  if (RAIN_SHORT.includes(lead) && !MISSING[MODEL].includes("snowdepth" as never)) {
     jsonJobs.push(() => group(`con/snowdepth/${lead}`, async () => put(`${P}/contours/snowdepth/${run}/${lead}.json`, JSON.stringify(await gfsContours(run, lead, "snowdepth")), "application/json")));
     if (!MODEL_LEADS.includes(lead)) jsonJobs.push(() => group(`con/thickness/${lead}`, async () => put(`${P}/contours/thickness/${run}/${lead}.json`, JSON.stringify(await gfsContours(run, lead, "thickness")), "application/json")));
   }
@@ -167,7 +167,9 @@ for (const lead of ALL_LEADS) {
   const fieldLayers = [...FIELD_LAYERS].filter((l) => !(["rain", "cloud", "snowdepth"].includes(l)) || RAIN_SHORT.includes(lead) || MODEL !== "gfs");
   await pool(fieldLayers.map((l) => () => group(`field/${l}/${lead}`, async () => {
     if (!leadsFor(l).includes(lead) && !MODEL_LEADS.includes(lead)) return;
-    await put(`fields/${P}/${run}/${lead}/${l}.png`, await fieldFile(l as never, run, lead), "image/png");
+    // A chart the model doesn't publish at this hour (AIFS: no water vapour at hour 0) is skipped, not a failure.
+    const f = await fieldFile(l as never, run, lead).catch((e) => { if (/not in step/.test(String(e))) return null; throw e; });
+    if (f) await put(`fields/${P}/${run}/${lead}/${l}.png`, f, "image/png");
   })), 4);
   // The ECMWF models are drawn only on the phone (the pictures at every zoom would not fit in the free space).
   if (MODEL !== "gfs") continue;
