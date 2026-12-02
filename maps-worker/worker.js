@@ -152,6 +152,16 @@ export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
     // Free-limit check (radar/health.ts): each shard's size, from D1's own answer.
+    // 2 Dec: per-part cap on Worker calls. Each job part reports its run's calls here once at the end (one D1 write);
+    // the totals for the day are in /_budget as "calls-<part>", and a part over its share skips its runs (radar/count.ts).
+    if (url.pathname === "/_calls" && req.method === "POST" && env.DB) {
+      if (!env.PUT_KEY || req.headers.get("x-put-key") !== env.PUT_KEY) return new Response("no", { status: 403 });
+      const { part, n } = await req.json().catch(() => ({}));
+      if (!/^[a-z0-9-]{1,20}$/.test(part ?? "") || !(n >= 0 && n < 100000)) return new Response("bad", { status: 400 });
+      const day = new Date().toISOString().slice(0, 10);
+      await env.DB.prepare("INSERT INTO budget (day, part, n) VALUES (?, ?, ?) ON CONFLICT (day, part) DO UPDATE SET n = n + excluded.n").bind(day, `calls-${part}`, Math.round(n)).run().catch(() => null);
+      return new Response("ok");
+    }
     if (url.pathname === "/_budget" && env.DB) {
       // 29 Nov security check: key needed (it showed everyone how close each part is to its daily cut-off).
       if (!env.PUT_KEY || req.headers.get("x-put-key") !== env.PUT_KEY) return new Response("no", { status: 403 });

@@ -26,4 +26,24 @@ const report = () => {
 };
 process.on("beforeExit", report);
 process.on("exit", report);
+// 2 Dec (owner: per-part cap): each part has a daily share of the Worker's 100,000 free requests. At the start of a
+// run the day's total so far is read (one call); a part over its share skips the run. At the end the run's count is
+// added to the total (one call). About 65,000 a day for all parts together, leaving ~35,000 for people using the maps.
+const SHARE: Record<string, number> = { radar: 10000, forecast: 8000, lightning: 11000, sat: 16000, charts: 12000, ecmwf: 4000, aifs: 4000 };
+const PART = process.env.CHART_MODEL === "ifs" ? "ecmwf" : process.env.CHART_MODEL === "aifs" ? "aifs" : process.env.PART ?? "";
+const KEY = process.env.MAPS_PUT_KEY;
+if (KEY && SHARE[PART]) {
+  const b = await real("https://radar.ro-weather.app/_budget", { headers: { "x-put-key": KEY }, signal: AbortSignal.timeout(10_000) })
+    .then((r) => (r.ok ? r.json() : null)).catch(() => null) as { used?: Record<string, number> } | null;
+  const used = b?.used?.[`calls-${PART}`] ?? 0;
+  console.log(`[worker-cap] ${PART}: ${used} of ${SHARE[PART]} calls used today`);
+  if (used >= SHARE[PART]) { console.log(`[worker-cap] ${PART} is over today's share: run skipped`); process.exit(0); }
+  let sent: Promise<unknown> | null = null;
+  const send = () => (sent ??= real("https://radar.ro-weather.app/_calls", { method: "POST", headers: { "x-put-key": KEY, "Content-Type": "application/json" },
+    body: JSON.stringify({ part: PART, n: [...counts.values()].reduce((a, c) => a + c, 0) + 2 }), signal: AbortSignal.timeout(10_000) }).catch(() => null));
+  process.on("beforeExit", () => { void send(); });
+  // Parts that end with process.exit (lightning, a failed radar file) report first too.
+  const realExit = process.exit.bind(process);
+  process.exit = ((code?: number) => { void send().finally(() => realExit(code)); }) as typeof process.exit;
+}
 export {};
