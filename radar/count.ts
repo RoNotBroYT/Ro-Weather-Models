@@ -44,6 +44,15 @@ if (KEY && SHARE[PART]) {
   process.on("beforeExit", () => { void send(); });
   // Parts that end with process.exit (lightning, a failed radar file) report first too.
   const realExit = process.exit.bind(process);
-  process.exit = ((code?: number) => { void send().finally(() => realExit(code)); }) as typeof process.exit;
+  // Synchronous (curl), so nothing after process.exit runs while the report goes out.
+  process.exit = ((code?: number) => {
+    if (!sent) try {
+      sent = Promise.resolve();
+      const n = [...counts.values()].reduce((a, c) => a + c, 0) + 2;
+      require("node:child_process").execFileSync("curl", ["-s", "-m", "10", "-X", "POST", "-H", `x-put-key: ${KEY}`, "-H", "Content-Type: application/json",
+        "--data", JSON.stringify({ part: PART, n }), "https://radar.ro-weather.app/_calls"], { stdio: "ignore" });
+    } catch { /* never block the exit */ }
+    return realExit(code);
+  }) as typeof process.exit;
 }
 export {};
