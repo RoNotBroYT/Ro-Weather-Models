@@ -86,7 +86,10 @@ async function job(key: string, draw: () => Promise<{ buf: Buffer; final: boolea
   { const b = blockOf(key); if (b && redo.has(b)) touched.add(b); }
   // At most ~4 min of drawing per run (newest first), so every run finishes and records
   // what it did; the rest of a first fill carries on in the next runs.
-  if (Date.now() - started > 240_000) return void unfinished.add(group(key));
+  // 2 Dec: radar runs were taking ~5.3 min (budget 4 min after a ~1 min start), so every other 5-minute run was
+  // cancelled and new scans came every 10 min. The radar part now stops drawing older frames at 2.5 min; the newest
+  // scan and its list are always done first, and older frames fill in over the next runs.
+  if (Date.now() - started > (PART === "radar" ? 150_000 : 240_000)) return void unfinished.add(group(key));
   const { buf, final } = await draw().catch((e) => { unfinished.add(group(key)); throw e; });
   if (!final) sheetKeep(key, buf);   // the ready-made pictures use it too (a late radar fills in on the squares)
   if (!final) {
