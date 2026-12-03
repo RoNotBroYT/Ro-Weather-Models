@@ -39,7 +39,7 @@ jobs:
           key: dem-v2
       # ecCodes reads DWD's ICON-EU files (rain / sleet / snow by wet-bulb, see lib/server/wetbulb.ts).
       - if: matrix.part == 'radar' || matrix.part == 'forecast' || matrix.part == 'ecmwf' || matrix.part == 'aifs'
-        run: sudo apt-get install -y -qq libeccodes-tools > /dev/null
+        run: sudo apt-get update -qq > /dev/null && sudo apt-get install -y -qq libeccodes-tools > /dev/null   # 3 Dec: without update the runner asked for removed package versions (404) and radar stopped
       - name: Draw and upload
         env:
           # Backblaze B2 (free, no card): uploads cost nothing.
