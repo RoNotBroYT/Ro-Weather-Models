@@ -130,6 +130,17 @@ const DONE = MODEL === "gfs" ? `done-charts-${run}.json` : `done-charts-${P}-${r
 // "d1" marks a list whose files are in D1; an older one (files in Backblaze) starts afresh.
 const done = new Set(await getJson<string[]>(DONE, []).then((l) => (!local && d1On && !l.includes("d1") ? [] : l)));
 if (!local && d1On) done.add("d1");
+// 4 Dec: a list can say an hour's data files are saved when they are not (ECMWF's files were all missing from D1
+// while its list said 84/84 ready, so nothing was ever drawn again). One look at the first file: missing = draw the files again.
+if (!local && d1On && [...done].some((k) => k.startsWith("field/"))) {
+  const first = [...done].find((k) => k.startsWith("field/"))!;          // field/<layer>/<lead>
+  const [, l, ld] = first.split("/");
+  const r = await fetch(`https://radar.ro-weather.app/fields/${P}/${run}/${ld}/${l}.png?n=${Date.now()}`, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
+  if (r && r.status === 404) {
+    for (const k of [...done]) if (k.startsWith("field/")) done.delete(k);
+    console.warn(`[charts ${MODEL}] data files missing although listed as saved: drawing them again`);
+  }
+}
 
 let drawn = 0, failed = 0;
 const out = () => Date.now() - started > BUDGET;
