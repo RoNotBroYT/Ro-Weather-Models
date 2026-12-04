@@ -142,6 +142,16 @@ if (!local && d1On && [...done].some((k) => k.startsWith("field/"))) {
   }
 }
 
+// Same for isobar files (4 Dec: +0 h and +3 h missing although listed). A few random listed hours per run,
+// kept small for the Worker's free daily request limit; a missing one is drawn again.
+if (!local && d1On) {
+  const iso = [...done].filter((k) => k.startsWith("iso/")).sort(() => Math.random() - 0.5).slice(0, 3);
+  for (const k of iso) {
+    const r = await fetch(`https://radar.ro-weather.app/${P}/isobars/${run}/${k.split("/")[1]}.json?n=${Date.now()}`, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
+    if (r && r.status === 404) { done.delete(k); console.warn(`[charts ${MODEL}] ${k} missing although listed: drawing again`); }
+  }
+}
+
 let drawn = 0, failed = 0;
 const out = () => Date.now() - started > BUDGET;
 async function pool(jobs: (() => Promise<void>)[], n = 8) {

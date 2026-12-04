@@ -207,9 +207,11 @@ function simplify(pts: [number, number][], tol: number): [number, number][] {
   const stack: [number, number][] = [[0, pts.length - 1]];
   while (stack.length) {
     const [a, b] = stack.pop()!; let best = -1, far = tol;
-    const [x1, y1] = pts[a], [x2, y2] = pts[b], dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1e-9;
+    const [x1, y1] = pts[a], [x2, y2] = pts[b], dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
     for (let i = a + 1; i < b; i++) {
-      const d = Math.abs(dy * pts[i][0] - dx * pts[i][1] + x2 * y1 - y2 * x1) / len;
+      // A closed ring starts and ends on the same point: measure from that point, or the whole ring collapses.
+      const d = len < 1e-9 ? Math.hypot(pts[i][0] - x1, pts[i][1] - y1)
+        : Math.abs(dy * pts[i][0] - dx * pts[i][1] + x2 * y1 - y2 * x1) / len;
       if (d > far) { far = d; best = i; }
     }
     if (best > 0) { keep[best] = 1; stack.push([a, best], [best, b]); }
