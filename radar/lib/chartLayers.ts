@@ -52,7 +52,7 @@ export const CHART_LAYERS: ChartLayer[] = [
     contourStep: 4,
     ticks: [960, 980, 1000, 1020, 1040],
     definition:
-      "Mean sea-level pressure: the air pressure, corrected to sea level so hills don't distort it. The lines (isobars) join equal pressure every 4 hPa. Lines packed close together = strong wind. H / L = a pressure centre: the highest / lowest value within 8° (~900 km) that stands at least 5 hPa clear of its surroundings, labelled with its pressure.",
+      "Mean sea-level pressure: the air pressure, corrected to sea level so hills don't distort it. The lines (isobars) join equal pressure every 2 hPa. Lines packed close together = strong wind. H / L = a pressure centre: the highest / lowest value within 8° (~900 km) that stands at least 5 hPa clear of its surroundings, labelled with its pressure.",
     timing: "Value at the hour shown on the slider.",
   },
   {

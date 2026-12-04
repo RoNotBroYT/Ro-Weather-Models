@@ -226,7 +226,8 @@ export async function gfsIsobars(run: number, lead: number): Promise<GeoJSON.Fea
   let min = Infinity, max = -Infinity;
   for (const v of vals) if (v != null) { if (v < min) min = v; if (v > max) max = v; }
   const features: GeoJSON.Feature[] = [];
-  for (const line of contourGrid(vals, cols, rows, min, max, 4, 80)) {
+  // Owner, 4 Dec: more isobars, every 2 hPa (labels stay on every 4).
+  for (const line of contourGrid(vals, cols, rows, min, max, 2, 80)) {
     if (line.points.length < 3) continue;
     const pts = line.points.map((p) => [-180 + p.x, 80 - p.y] as [number, number]);
     const a = pts[0], b = pts[pts.length - 1];
