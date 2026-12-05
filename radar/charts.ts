@@ -192,9 +192,13 @@ for (const lead of ALL_LEADS) {
     const f = await fieldFile(l as never, run, lead).catch((e) => { if (/not in step/.test(String(e))) return null; throw e; });
     if (f) await put(`fields/${P}/${run}/${lead}/${l}.png`, f, "image/png");
   })), 4);
-  // The ECMWF models are drawn only on the phone (the pictures at every zoom would not fit in the free space).
-  if (MODEL !== "gfs") continue;
-  for (const l of TILE_LAYERS) {
+}
+// Owner, 5 Dec: the website and the app now draw charts from the data files above, so every hour's data files come
+// first; GFS's ready-made squares (older app versions, the app's radar temperature) after, as the daily save share allows.
+// The ECMWF models never had squares (they would not fit in the free space).
+if (MODEL === "gfs") for (const lead of ALL_LEADS) {
+  if (out()) break;
+  for (const l of [...TILE_LAYERS].sort((a, b) => (a === "temperature" ? -1 : b === "temperature" ? 1 : 0))) {
     if (!leadsFor(l).includes(lead)) continue;
     await group(`tile/${l}/${lead}`, () => pool(SQ.map(([z, x, y]) => async () => {
       const buf = await renderGfsTile(l, run, lead, z, x, y, 2, false);
@@ -212,7 +216,7 @@ const need = (lead: number) => MODEL !== "gfs" ? [...FIELD_LAYERS].map((l) => `f
   `iso/${lead}`,
   ...(MODEL_LEADS.includes(lead) ? [`wind/${lead}`, "z500", "t850", "thickness", "z850"].map((c) => (c.startsWith("wind") ? c : `con/${c}/${lead}`)) : []),
   ...(RAIN_SHORT.includes(lead) ? [`con/snowdepth/${lead}`, ...(MODEL_LEADS.includes(lead) ? [] : [`con/thickness/${lead}`])] : []),
-  ...TILE_LAYERS.filter((l) => leadsFor(l).includes(lead)).map((l) => `tile/${l}/${lead}`),
+  ...[...FIELD_LAYERS].filter((l) => (!["rain", "cloud", "snowdepth"].includes(l) || RAIN_SHORT.includes(lead)) && (leadsFor(l).includes(lead) || MODEL_LEADS.includes(lead))).map((l) => `field/${l}/${lead}`),
 ];
 const ready = ALL_LEADS.filter((ld) => need(ld).every((k) => done.has(k)));
 await put(DONE, JSON.stringify([...done]), "application/json", 0);
