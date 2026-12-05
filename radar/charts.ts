@@ -46,13 +46,14 @@ const started = Date.now();
 const BUDGET = Number(process.env.CHART_BUDGET_MS ?? 240_000);
 
 let lastMeta = "";
+let skipped = 0;   // files that went only to the backup (daily share used up): their hour isn't ready
 const put = async (Key: string, body: Buffer | string, type: string, maxAge = 86400) => {
   // 1 Dec: every chart file (data files, lines, run info, done list) is also kept for the backup copy on GitHub
   // (branch backup-charts-<model>), so charts still load when our maps service is down. GFS squares are left out.
   if (!local && !/\/tile\//.test(Key)) {
     chartBackup(Key, body);
     // While our maps service refuses saves, the backup copy is the store: count the file as saved.
-    try { return await putMain(Key, body, type, maxAge); } catch (e) { if (d1.limited || /daily limit|some chart files/.test(String(e))) return; throw e; }
+    try { return await putMain(Key, body, type, maxAge); } catch (e) { if (d1.limited || /daily limit|some chart files/.test(String(e))) { skipped++; return; } throw e; }
   }
   return putMain(Key, body, type, maxAge);
 };
@@ -164,9 +165,10 @@ async function pool(jobs: (() => Promise<void>)[], n = 8) {
 // One "group" = everything for one hour of one layer; recorded only once all of it is saved.
 async function group(key: string, work: () => Promise<void>) {
   if (done.has(key) || out()) return;
-  const before = failed;
+  const before = failed, skippedBefore = skipped;
   await work();
-  if (failed === before && !out()) done.add(key);
+  // 5 Dec: an hour whose files were only backed up isn't "ready" (the app drew a bare map).
+  if (failed === before && skipped === skippedBefore && !out()) done.add(key);
 }
 
 // Nearest hours first (what people look at), all layers of an hour together.
