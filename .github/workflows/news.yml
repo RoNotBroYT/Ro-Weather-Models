@@ -1,0 +1,19 @@
+# Owner, 5 Dec: starts the site's automatic news writer every 3 hours (Vercel's own timer had stopped on 22 Oct).
+# Free GitHub timer; the site does the writing. CRON_SECRET is only sent if the repo has that secret.
+name: news
+on:
+  schedule:
+    - cron: "15 */3 * * *"
+  workflow_dispatch:
+jobs:
+  news:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - name: Write the news
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          code=$(curl -sS -o out.json -w "%{http_code}" --max-time 320 ${CRON_SECRET:+-H "Authorization: Bearer $CRON_SECRET"} https://www.ro-weather.app/api/news/cron)
+          cat out.json; echo; echo "status $code"
+          [ "$code" = 200 ]
