@@ -242,7 +242,8 @@ const firstDay = GFSX ? MODEL_LEADS.slice(0, 8) : MODEL_LEADS.filter((l) => l <=
 const switchNow = !meta || meta.run === run || firstDay.every((l) => ready.includes(l));
 if (switchNow) {
   // Pages keeps only the newest run, so those models have no "run before" to switch to.
-  const prev = PAGES ? undefined : meta && meta.run !== run ? meta.run : meta?.prev;
+  // ECMWF keeps the run before on its branch too (owner, 6 Dec: the 00Z|12Z switch), the other Pages models only the newest.
+  const prev = PAGES && MODEL !== "ifs" ? undefined : meta && meta.run !== run ? meta.run : meta?.prev;
   const source = MODEL === "icon" ? "DWD ICON-EU open data, 0.0625° read at 0.125° (Deutscher Wetterdienst) — model forecast, not observation" : MODEL === "gfs" ? "NOAA GFS 0.5° (open data on AWS) — model forecast, not observation"
     : MODEL === "ifs" ? "ECMWF IFS open data, 0.25° (CC BY 4.0) — model forecast, not observation" : "ECMWF AIFS open data, 0.25° (CC BY 4.0) — model forecast, not observation";
   await put(`${P}/meta.json`, JSON.stringify({ run, leads: MODEL_LEADS, rainLeads: RAIN_SHORT, ready, prev, source, model: MODEL, layers: TILE_LAYERS, fields: [...FIELD_LAYERS], area: FIELD_AREA, ranges: FIELD_RANGE } satisfies Meta & Record<string, unknown>), "application/json", 60);
