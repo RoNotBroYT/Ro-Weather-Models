@@ -90,7 +90,7 @@ jobs:
     steps:
       - id: check
         run: |
-          now=""; for m in aifs icon gfsx; do now="$now $m:$(git ls-remote https://github.com/${{ github.repository }}.git refs/heads/backup-charts-$m | cut -c1-12)"; done
+          now=""; for m in ecmwf aifs icon gfsx; do now="$now $m:$(git ls-remote https://github.com/${{ github.repository }}.git refs/heads/backup-charts-$m | cut -c1-12)"; done
           old=$(curl -s -m 15 https://ronotbroyt.github.io/Ro-Weather-Models/shas.txt || true)
           age=$(( $(date +%s) - $(echo "$old" | sed -n 's/^at://p' | head -1 | grep -E '^[0-9]+$' || echo 0) ))
           if [ "$(echo "$old" | grep -v '^at:' | tr -d '\n')" = "$now" ] || [ "$age" -lt 900 ]; then echo "go=no" >> $GITHUB_OUTPUT; else echo "go=yes" >> $GITHUB_OUTPUT; fi
@@ -98,7 +98,7 @@ jobs:
       - if: steps.check.outputs.go == 'yes'
         run: |
           mkdir site
-          for m in aifs icon gfsx; do
+          for m in ecmwf aifs icon gfsx; do
             git clone -q --depth 1 --single-branch -b backup-charts-$m https://github.com/${{ github.repository }}.git b-$m 2>/dev/null && rm -rf b-$m/.git && cp -R b-$m/. site/ || true
           done
           touch site/.nojekyll

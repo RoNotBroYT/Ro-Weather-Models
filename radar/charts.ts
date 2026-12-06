@@ -30,7 +30,7 @@ const GFSX = ARG === "gfsx";
 const MODEL = (GFSX ? "gfs" : ARG) as ChartModel;
 setSource(MODEL);
 const P = GFSX ? "gfsx" : MODEL === "gfs" ? "gfs" : MODEL === "ifs" ? "ecmwf" : MODEL;
-const PAGES = GFSX || MODEL === "aifs" || MODEL === "icon";
+const PAGES = GFSX || MODEL === "aifs" || MODEL === "icon" || MODEL === "ifs";   // 6 Dec: ECMWF too (the Worker's daily limit kept refusing its saves)
 import { renderGfsTile, gfsIsobars, gfsContours, gfsWindGrid } from "./lib/server/gfsRender";
 import { fieldFile, FIELD_AREA, FIELD_RANGE } from "./lib/server/fields";
 
@@ -144,10 +144,11 @@ const done = new Set(await getJson<string[]>(DONE, []).then((l) => (!PAGES && !l
 if (!PAGES && !local && d1On) done.add("d1");
 // 4 Dec: a list can say an hour's data files are saved when they are not (ECMWF's files were all missing from D1
 // while its list said 84/84 ready, so nothing was ever drawn again). One look at the first file: missing = draw the files again.
-if (!PAGES && !local && d1On && [...done].some((k) => k.startsWith("field/"))) {
+// 6 Dec: Pages models too (AIFS's old lists came over from D1 days, so its runs were never drawn onto its branch).
+if (!local && (PAGES || d1On) && [...done].some((k) => k.startsWith("field/"))) {
   const first = [...done].find((k) => k.startsWith("field/"))!;          // field/<layer>/<lead>
   const [, l, ld] = first.split("/");
-  const r = await fetch(`https://radar.ro-weather.app/fields/${P}/${run}/${ld}/${l}.png?n=${Date.now()}`, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
+  const r = await fetch(`${PAGES ? CHART_BACKUP : "https://radar.ro-weather.app"}/fields/${P}/${run}/${ld}/${l}.png?n=${Date.now()}`, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
   if (r && r.status === 404) {
     for (const k of [...done]) if (k.startsWith("field/")) done.delete(k);
     console.warn(`[charts ${MODEL}] data files missing although listed as saved: drawing them again`);
