@@ -24,6 +24,7 @@
  */
 import { decodeGrib2, type Grib2Field } from "./grib2";
 import { ecRaw, EC_LEADS, latestEcRun, type EcModel } from "./ecmwf";
+import { iconRaw, ICON_LEADS, latestIconRun } from "./icon";
 
 const BUCKET = "https://noaa-gfs-bdp-pds.s3.amazonaws.com";
 export const GFS_LEADS = Array.from({ length: 41 }, (_, i) => i * 3); // 0..120 h
@@ -86,6 +87,10 @@ export interface GlobalGrid {
   values: Float32Array;
   ni: number;
   nj: number;
+  /** A regional grid (ICON-EU): its north-west corner and spacing in degrees. Absent = the whole globe from 0 E, 90 N. */
+  lat0?: number;
+  lon0?: number;
+  res?: number;
 }
 
 const ymd = (t: number) => {
@@ -115,14 +120,15 @@ const trim = (m: Map<string, unknown>, max: number) => {
  * after its nominal time and fills in lead by lead; waiting for the last
  * lead means every step on the slider exists). Checked, not assumed.
  */
-export async function latestGfsRun(): Promise<number | null> {
+export async function latestGfsRun(lastLead = GFS_LEADS[GFS_LEADS.length - 1]): Promise<number | null> {
+  if (SOURCE === "icon") return latestIconRun();
   if (SOURCE !== "gfs") return latestEcRun(SOURCE);
   if (g.__gfsRun && Date.now() - g.__gfsRun.at < 10 * 60_000) return g.__gfsRun.run;
   const newest = Math.floor(Date.now() / 21_600_000) * 21_600_000;
   const cands = Array.from({ length: 5 }, (_, i) => newest - i * 21_600_000);
   const ok = await Promise.all(
     cands.map((run) =>
-      fetch(`${fileUrl(run, GFS_LEADS[GFS_LEADS.length - 1])}.idx`, { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(8000) })
+      fetch(`${fileUrl(run, lastLead)}.idx`, { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(8000) })
         .then((r) => r.ok)
         .catch(() => false)
     )
@@ -155,7 +161,7 @@ function idx(run: number, lead: number): Promise<string[]> {
  * "aifs" read ECMWF's open data (lib/server/ecmwf.ts), turned into the same fields and units, so every chart, line
  * and colour scale is drawn by the same code. Set once per process (the chart job runs one model per step).
  */
-export type ChartModel = "gfs" | EcModel;
+export type ChartModel = "gfs" | EcModel | "icon";
 export let SOURCE: ChartModel = "gfs";
 export function setSource(m: ChartModel) { SOURCE = m; }
 /** The fields each ECMWF model does NOT have (those charts are not offered for it). */
@@ -163,6 +169,7 @@ export const MISSING: Record<ChartModel, GfsLayer[]> = {
   gfs: [],
   ifs: ["lifted", "freezing"],
   aifs: ["lifted", "freezing", "gusts", "cape", "tmax", "tmin", "winter", "winterdepth", "snowdepth", "shear"],
+  icon: ["lifted", "winter", "winterdepth"],
 };
 async function ecField(run: number, lead: number, name: Raw): Promise<GlobalGrid> {
   const m = SOURCE as EcModel;
@@ -214,7 +221,29 @@ async function ecField(run: number, lead: number, name: Raw): Promise<GlobalGrid
   }
 }
 
+// ICON-EU (owner, 6 Dec): DWD's names for the same fields, turned into GFS's units.
+async function iconField(run: number, lead: number, name: Raw): Promise<GlobalGrid> {
+  const scale = (a: GlobalGrid, k: number): GlobalGrid => { const o = new Float32Array(a.values.length); for (let i = 0; i < o.length; i++) o[i] = a.values[i] * k; return { ...a, values: o }; };
+  const sl: Record<string, string> = { prmsl: "pmsl", t2m: "t_2m", dpt2m: "td_2m", u10: "u_10m", v10: "v_10m", gust: "vmax_10m", cape: "cape_ml",
+    tmax: "tmax_2m", tmin: "tmin_2m", pwat: "tqv", tcdc: "clct", snod: "h_snow", frzl: "hzerocl" };
+  if (sl[name]) return iconRaw(run, lead, sl[name]);
+  const pl: Record<string, string> = { u500: "u@500", v500: "v@500", u850: "u@850", v850: "v@850", u250: "u@250", v250: "v@250", t850: "t@850" };
+  if (pl[name]) return iconRaw(run, lead, pl[name]);
+  const gh: Record<string, string> = { z500: "fi@500", z1000: "fi@1000", z850: "fi@850" };   // geopotential -> metres
+  if (gh[name]) return scale(await iconRaw(run, lead, gh[name]), 1 / 9.80665);
+  if (name === "prate") {   // total since the start (mm): the rate is the last 3 hours' share
+    const k = ICON_LEADS.indexOf(lead);
+    if (k <= 0) return scale(await iconRaw(run, ICON_LEADS[1], "tot_prec"), 0);
+    const [a, b] = await Promise.all([iconRaw(run, lead, "tot_prec"), iconRaw(run, ICON_LEADS[k - 1], "tot_prec")]);
+    const o = new Float32Array(a.values.length), dt = (lead - ICON_LEADS[k - 1]) * 3600;
+    for (let i = 0; i < o.length; i++) o[i] = Math.max(0, a.values[i] - b.values[i]) / dt;
+    return { ...a, values: o };
+  }
+  throw new Error(`ICON-EU: no ${name}`);
+}
+
 function raw(run: number, lead: number, name: Raw): Promise<GlobalGrid> {
+  if (SOURCE === "icon") return iconField(run, lead, name);
   if (SOURCE !== "gfs") return ecField(run, lead, name);
   const key = `${run}|${lead}|${name}`;
   let p = rawCache.get(key);
@@ -253,7 +282,7 @@ export function gfsLayer(run: number, lead: number, layer: GfsLayer): Promise<Gl
       const map1 = (a: GlobalGrid, fn: (v: number) => number): GlobalGrid => {
         const out = new Float32Array(a.values.length);
         for (let i = 0; i < out.length; i++) out[i] = fn(a.values[i]);
-        return { values: out, ni: a.ni, nj: a.nj };
+        return { ...a, values: out };
       };
       switch (layer) {
         case "pressure":
@@ -271,7 +300,7 @@ export function gfsLayer(run: number, lead: number, layer: GfsLayer): Promise<Gl
           const [u, v] = await Promise.all([raw(run, lead, "u850"), raw(run, lead, "v850")]);
           const out = new Float32Array(u.values.length);
           for (let i = 0; i < out.length; i++) out[i] = Math.hypot(u.values[i], v.values[i]) * MS_TO_MPH;
-          return { values: out, ni: u.ni, nj: u.nj };
+          return { ...u, values: out };
         }
         case "lifted":
           return raw(run, lead, "lftx");
@@ -285,7 +314,7 @@ export function gfsLayer(run: number, lead: number, layer: GfsLayer): Promise<Gl
           const [u, v] = await Promise.all([raw(run, lead, "u250"), raw(run, lead, "v250")]);
           const out = new Float32Array(u.values.length);
           for (let i = 0; i < out.length; i++) out[i] = Math.hypot(u.values[i], v.values[i]) * MS_TO_MPH;
-          return { values: out, ni: u.ni, nj: u.nj };
+          return { ...u, values: out };
         }
         case "gusts":
           return map1(await raw(run, lead, "gust"), (v) => v * MS_TO_MPH);
@@ -308,13 +337,13 @@ export function gfsLayer(run: number, lead: number, layer: GfsLayer): Promise<Gl
           const [a, b] = await Promise.all([raw(run, lead, "z500"), raw(run, lead, "z1000")]);
           const out = new Float32Array(a.values.length);
           for (let i = 0; i < out.length; i++) out[i] = (a.values[i] - b.values[i]) / 10;
-          return { values: out, ni: a.ni, nj: a.nj };
+          return { ...a, values: out };
         }
         case "wind": {
           const [u, v] = await Promise.all([raw(run, lead, "u10"), raw(run, lead, "v10")]);
           const out = new Float32Array(u.values.length);
           for (let i = 0; i < out.length; i++) out[i] = Math.hypot(u.values[i], v.values[i]) * MS_TO_MPH;
-          return { values: out, ni: u.ni, nj: u.nj };
+          return { ...u, values: out };
         }
         case "shear": {
           const [u1, v1, u2, v2] = await Promise.all([
@@ -326,7 +355,7 @@ export function gfsLayer(run: number, lead: number, layer: GfsLayer): Promise<Gl
           const out = new Float32Array(u1.values.length);
           for (let i = 0; i < out.length; i++)
             out[i] = Math.hypot(u2.values[i] - u1.values[i], v2.values[i] - v1.values[i]) * MS_TO_KT;
-          return { values: out, ni: u1.ni, nj: u1.nj };
+          return { ...u1, values: out };
         }
       }
     })();

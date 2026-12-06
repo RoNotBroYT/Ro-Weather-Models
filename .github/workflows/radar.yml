@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [radar, forecast, sat, lightning, charts, ecmwf, aifs]   # 29 Nov: ECMWF IFS and AIFS charts (data files for the app)
+        part: [radar, forecast, sat, lightning, charts, ecmwf, aifs, icon, gfsx]   # 29 Nov: ECMWF IFS and AIFS charts; 6 Dec: ICON-EU and GFS days 6-16 (GitHub Pages)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
@@ -38,7 +38,7 @@ jobs:
           path: radar/dem-cache
           key: dem-v2
       # ecCodes reads DWD's ICON-EU files (rain / sleet / snow by wet-bulb, see lib/server/wetbulb.ts).
-      - if: matrix.part == 'radar' || matrix.part == 'forecast' || matrix.part == 'ecmwf' || matrix.part == 'aifs'
+      - if: matrix.part == 'radar' || matrix.part == 'forecast' || matrix.part == 'ecmwf' || matrix.part == 'aifs' || matrix.part == 'icon'
         run: sudo apt-get update -qq > /dev/null && sudo apt-get install -y -qq libeccodes-tools > /dev/null   # 3 Dec: without update the runner asked for removed package versions (404) and radar stopped
       - name: Draw and upload
         env:
@@ -56,7 +56,7 @@ jobs:
           RW_PATIENT: "1"
           EUMETSAT_KEY: ${{ secrets.EUMETSAT_KEY }}
           EUMETSAT_SECRET: ${{ secrets.EUMETSAT_SECRET }}
-        run: if [ "$PART" = charts ]; then bun charts.ts; elif [ "$PART" = ecmwf ]; then CHART_MODEL=ifs bun charts.ts; elif [ "$PART" = aifs ]; then CHART_MODEL=aifs bun charts.ts; else bun predraw.ts; fi
+        run: if [ "$PART" = charts ]; then bun charts.ts; elif [ "$PART" = ecmwf ]; then CHART_MODEL=ifs bun charts.ts; elif [ "$PART" = aifs ] || [ "$PART" = icon ] || [ "$PART" = gfsx ]; then CHART_MODEL=$PART bun charts.ts; else bun predraw.ts; fi
       # Backup copy (1 Dec): the essentials go to branch backup-<part>, served by raw.githubusercontent.com.
       - name: Push backup copy
         if: always()
@@ -64,9 +64,50 @@ jobs:
         env:
           PART: ${{ matrix.part }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: if [ "$PART" = charts ] || [ "$PART" = ecmwf ] || [ "$PART" = aifs ]; then bash radar/backup-push-charts.sh; else bash radar/backup-push.sh; fi || true
+        run: if [ "$PART" = charts ] || [ "$PART" = ecmwf ] || [ "$PART" = aifs ] || [ "$PART" = icon ] || [ "$PART" = gfsx ]; then bash radar/backup-push-charts.sh; else bash radar/backup-push.sh; fi || true
       # Keep the site's next-hour rain service warm (owner, 19 Nov: the app's rain card waited 6 s
       # after a quiet spell; warm, it answers in about 0.5 s). One small request every 5 minutes.
       - if: matrix.part == 'radar'
         working-directory: .
         run: curl -s -o /dev/null -m 20 "https://www.ro-weather.app/api/rain-minute?lat=51.50&lon=-0.12" || true
+
+  # 6 Dec (owner): AIFS, ICON-EU and GFS days 6-16 are served from GitHub Pages (free, no daily save limit), not D1.
+  # Their branches (backup-charts-<model>, newest run only) are put together and published, at most every 15 minutes.
+  pages:
+    needs: draw
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: charts-pages
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+    steps:
+      - id: check
+        run: |
+          now=""; for m in aifs icon gfsx; do now="$now $m:$(git ls-remote https://github.com/${{ github.repository }}.git refs/heads/backup-charts-$m | cut -c1-12)"; done
+          old=$(curl -s -m 15 https://ronotbroyt.github.io/Ro-Weather-Models/shas.txt || true)
+          age=$(( $(date +%s) - $(echo "$old" | sed -n 's/^at://p' | head -1 | grep -E '^[0-9]+$' || echo 0) ))
+          if [ "$(echo "$old" | grep -v '^at:' | tr -d '\n')" = "$now" ] || [ "$age" -lt 900 ]; then echo "go=no" >> $GITHUB_OUTPUT; else echo "go=yes" >> $GITHUB_OUTPUT; fi
+          echo "now=$now" >> $GITHUB_OUTPUT
+      - if: steps.check.outputs.go == 'yes'
+        run: |
+          mkdir site
+          for m in aifs icon gfsx; do
+            git clone -q --depth 1 --single-branch -b backup-charts-$m https://github.com/${{ github.repository }}.git b-$m 2>/dev/null && rm -rf b-$m/.git && cp -R b-$m/. site/ || true
+          done
+          touch site/.nojekyll
+          printf '%s\nat:%s\n' "${{ steps.check.outputs.now }}" "$(date +%s)" > site/shas.txt
+          du -sh site
+      - if: steps.check.outputs.go == 'yes'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+          retention-days: 1
+      - if: steps.check.outputs.go == 'yes'
+        uses: actions/deploy-pages@v4

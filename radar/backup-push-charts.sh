@@ -3,7 +3,7 @@
 # sent). When a new model run goes on show, the branch starts afresh with only that run (old runs dropped).
 set -u
 [ -d backup-out ] || { echo "chart backup: nothing this run"; exit 0; }
-case "$PART" in charts) M=gfs;; ecmwf) M=ecmwf;; aifs) M=aifs;; *) exit 0;; esac
+case "$PART" in charts) M=gfs;; ecmwf) M=ecmwf;; aifs) M=aifs;; icon) M=icon;; gfsx) M=gfsx;; *) exit 0;; esac
 B="backup-charts-$M"; W=$(mktemp -d); URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
 RUN=$(python3 -c "import json;print(json.load(open('backup-out/$M/meta.json'))['run'])" 2>/dev/null || echo "")
 if git clone -q --depth 1 --single-branch -b "$B" "$URL" "$W" 2>/dev/null; then

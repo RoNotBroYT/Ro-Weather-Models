@@ -20,11 +20,17 @@ import { S3Client, PutObjectCommand, GetObjectCommand, ListObjectVersionsCommand
 import { kvGet, kvPut } from "./kv";
 import { latestGfsRun, GFS_LEADS, RAIN_LEADS, setSource, MISSING, type ChartModel } from "./lib/server/gfs";
 import { EC_LEADS } from "./lib/server/ecmwf";
+import { ICON_LEADS } from "./lib/server/icon";
 // Owner, 29 Nov: a model picker. CHART_MODEL picks the model this step draws (the workflow runs one step per model):
 // gfs -> files under gfs/ (as before), ifs (ECMWF's main model) -> ecmwf/, aifs (ECMWF's AI model) -> aifs/.
-const MODEL = (process.env.CHART_MODEL || "gfs") as ChartModel;
+// 6 Dec (owner): "gfsx" = GFS days 6-16, "icon" = DWD ICON-EU. These and AIFS live on GitHub Pages only (no D1
+// saves, so the free daily share is left for GFS days 1-5 and ECMWF).
+const ARG = process.env.CHART_MODEL || "gfs";
+const GFSX = ARG === "gfsx";
+const MODEL = (GFSX ? "gfs" : ARG) as ChartModel;
 setSource(MODEL);
-const P = MODEL === "gfs" ? "gfs" : MODEL === "ifs" ? "ecmwf" : "aifs";
+const P = GFSX ? "gfsx" : MODEL === "gfs" ? "gfs" : MODEL === "ifs" ? "ecmwf" : MODEL;
+const PAGES = GFSX || MODEL === "aifs" || MODEL === "icon";
 import { renderGfsTile, gfsIsobars, gfsContours, gfsWindGrid } from "./lib/server/gfsRender";
 import { fieldFile, FIELD_AREA, FIELD_RANGE } from "./lib/server/fields";
 
@@ -52,6 +58,7 @@ const put = async (Key: string, body: Buffer | string, type: string, maxAge = 86
   // (branch backup-charts-<model>), so charts still load when our maps service is down. GFS squares are left out.
   if (!local && !/\/tile\//.test(Key)) {
     chartBackup(Key, body);
+    if (PAGES) return;   // GitHub Pages is the store for these (pushed after this step)
     // While our maps service refuses saves, the backup copy is the store: count the file as saved.
     try { return await putMain(Key, body, type, maxAge); } catch (e) { if (d1.limited || /daily limit|some chart files/.test(String(e))) { skipped++; return; } throw e; }
   }
@@ -76,6 +83,8 @@ const getJson = async <T,>(Key: string, fallback: T): Promise<T> => {
   try {
     if (local) return JSON.parse(await fs.readFile(`out/${Key}`, "utf8"));
     // The ECMWF models keep their run and done lists in D1 only (read back through the Worker): no KV, no Backblaze.
+    // Pages models: their own branch is the store (fresher than the Pages copy).
+    if (PAGES) { const b = await fetch(`${CHART_BACKUP}/${Key}?n=${Date.now()}`, { signal: AbortSignal.timeout(15_000) }).catch(() => null); return b?.ok ? await b.json() : fallback; }
     if (MODEL !== "gfs" || /^done-charts-/.test(Key)) {
       const r = await fetch(`https://radar.ro-weather.app/${Key}?n=${Date.now()}`, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
       if (r?.ok) return await r.json();
@@ -101,8 +110,10 @@ const TILE_LAYERS_ALL = ["pressure", "wind", "gusts", "temperature", "cape", "sh
 const TILE_LAYERS = TILE_LAYERS_ALL.filter((l) => !MISSING[MODEL].includes(l as never) && !(MODEL === "aifs" && (l === "raincloud" ? false : false)));
 // Rain/winter only to +120 h like the rest (to +384 h was most of the space: free cap is 10 GB).
 // The longest each model offers (owner): GFS charts to 5 days (rain overview too), ECMWF to 15 days.
-const MODEL_LEADS = MODEL === "gfs" ? GFS_LEADS : EC_LEADS[MODEL];
-const RAIN_SHORT = MODEL === "gfs" ? RAIN_LEADS.filter((l) => l <= 120) : MODEL_LEADS.filter((l) => l > 0);
+// GFS days 6-16: every 3 hours to day 10, then every 6 hours to day 16.
+const GFSX_LEADS = [...Array.from({ length: 40 }, (_, i) => 123 + i * 3), ...Array.from({ length: 24 }, (_, i) => 246 + i * 6)];
+const MODEL_LEADS = GFSX ? GFSX_LEADS : MODEL === "gfs" ? GFS_LEADS : MODEL === "icon" ? ICON_LEADS : EC_LEADS[MODEL];
+const RAIN_SHORT = GFSX ? GFSX_LEADS : MODEL === "gfs" ? RAIN_LEADS.filter((l) => l <= 120) : MODEL_LEADS.filter((l) => l > 0);
 const leadsFor = (l: string) => (l === "raincloud" || l === "winterdepth" ? RAIN_SHORT : MODEL_LEADS);
 const ALL_LEADS = [...new Set([...MODEL_LEADS, ...RAIN_SHORT])].sort((a, b) => a - b);
 // The charts sent as data files: the tile charts' own fields (the overviews are built on the phone from rain, cloud,
@@ -110,7 +121,7 @@ const ALL_LEADS = [...new Set([...MODEL_LEADS, ...RAIN_SHORT])].sort((a, b) => a
 const FIELD_LAYERS = new Set<string>([...TILE_LAYERS.filter((l) => l !== "raincloud" && l !== "winterdepth"), "rain", "cloud", ...(MISSING[MODEL].includes("snowdepth" as never) ? [] : ["snowdepth"])]);
 
 // Snow on the ground, once a day (NOAA IMS, see snowcover.ts): a see-through picture for the maps.
-if (!local && d1On && MODEL === "gfs") try {
+if (!local && d1On && MODEL === "gfs" && !GFSX) try {
   const have = await fetch("https://radar.ro-weather.app/snowcover/latest.json", { signal: AbortSignal.timeout(15_000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   const { latestIms, snowPicture, BOUNDS } = await import("./snowcover");
   const ims = await latestIms();
@@ -121,19 +132,19 @@ if (!local && d1On && MODEL === "gfs") try {
   }
 } catch (e) { console.warn("snow cover", String(e).slice(0, 160)); }
 
-const run = await latestGfsRun();
+const run = await latestGfsRun(GFSX ? 384 : undefined);
 if (run == null) { console.log(`no complete ${MODEL} run found`); process.exit(0); }
 
 type Meta = { run: number; leads: number[]; rainLeads: number[]; ready: number[]; source: string; prev?: number };
 const meta = await getJson<Meta | null>(`${P}/meta.json`, null);
 lastMeta = meta ? JSON.stringify(meta) : "";
-const DONE = MODEL === "gfs" ? `done-charts-${run}.json` : `done-charts-${P}-${run}.json`;
+const DONE = MODEL === "gfs" && !GFSX ? `done-charts-${run}.json` : `done-charts-${P}-${run}.json`;
 // "d1" marks a list whose files are in D1; an older one (files in Backblaze) starts afresh.
-const done = new Set(await getJson<string[]>(DONE, []).then((l) => (!local && d1On && !l.includes("d1") ? [] : l)));
-if (!local && d1On) done.add("d1");
+const done = new Set(await getJson<string[]>(DONE, []).then((l) => (!PAGES && !local && d1On && !l.includes("d1") ? [] : l)));
+if (!PAGES && !local && d1On) done.add("d1");
 // 4 Dec: a list can say an hour's data files are saved when they are not (ECMWF's files were all missing from D1
 // while its list said 84/84 ready, so nothing was ever drawn again). One look at the first file: missing = draw the files again.
-if (!local && d1On && [...done].some((k) => k.startsWith("field/"))) {
+if (!PAGES && !local && d1On && [...done].some((k) => k.startsWith("field/"))) {
   const first = [...done].find((k) => k.startsWith("field/"))!;          // field/<layer>/<lead>
   const [, l, ld] = first.split("/");
   const r = await fetch(`https://radar.ro-weather.app/fields/${P}/${run}/${ld}/${l}.png?n=${Date.now()}`, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
@@ -145,7 +156,7 @@ if (!local && d1On && [...done].some((k) => k.startsWith("field/"))) {
 
 // Same for isobar files (4 Dec: +0 h and +3 h missing although listed). A few random listed hours per run,
 // kept small for the Worker's free daily request limit; a missing one is drawn again.
-if (!local && d1On) {
+if (!PAGES && !local && d1On) {
   const iso = [...done].filter((k) => k.startsWith("iso/")).sort(() => Math.random() - 0.5).slice(0, 3);
   for (const k of iso) {
     const r = await fetch(`https://radar.ro-weather.app/${P}/isobars/${run}/${k.split("/")[1]}.json?n=${Date.now()}`, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
@@ -175,6 +186,7 @@ async function group(key: string, work: () => Promise<void>) {
 for (const lead of ALL_LEADS) {
   if (out()) break;
   const jsonJobs: (() => Promise<void>)[] = [];
+  if (!PAGES) {
   jsonJobs.push(() => group(`iso/${lead}`, async () => put(`${P}/isobars/${run}/${lead}.json`, JSON.stringify(await gfsIsobars(run, lead)), "application/json")));
   if (MODEL_LEADS.includes(lead)) {
     jsonJobs.push(() => group(`wind/${lead}`, async () => put(`${P}/windgrid/${run}/${lead}.json`, JSON.stringify(await gfsWindGrid(run, lead)), "application/json")));
@@ -184,6 +196,7 @@ for (const lead of ALL_LEADS) {
   if (RAIN_SHORT.includes(lead) && !MISSING[MODEL].includes("snowdepth" as never)) {
     jsonJobs.push(() => group(`con/snowdepth/${lead}`, async () => put(`${P}/contours/snowdepth/${run}/${lead}.json`, JSON.stringify(await gfsContours(run, lead, "snowdepth")), "application/json")));
     if (!MODEL_LEADS.includes(lead)) jsonJobs.push(() => group(`con/thickness/${lead}`, async () => put(`${P}/contours/thickness/${run}/${lead}.json`, JSON.stringify(await gfsContours(run, lead, "thickness")), "application/json")));
+  }
   }
   await pool(jsonJobs, 3);
   // 29 Nov (owner: charts drawn on the phone): one small data file per chart for this hour (every model).
@@ -198,7 +211,7 @@ for (const lead of ALL_LEADS) {
 // Owner, 5 Dec: the website and the app now draw charts from the data files above, so every hour's data files come
 // first; GFS's ready-made squares (older app versions, the app's radar temperature) after, as the daily save share allows.
 // The ECMWF models never had squares (they would not fit in the free space).
-if (MODEL === "gfs") for (const lead of ALL_LEADS) {
+if (MODEL === "gfs" && !GFSX) for (const lead of ALL_LEADS) {
   if (out()) break;
   for (const l of [...TILE_LAYERS].sort((a, b) => (a === "temperature" ? -1 : b === "temperature" ? 1 : 0))) {
     if (!leadsFor(l).includes(lead)) continue;
@@ -214,7 +227,7 @@ if (MODEL === "gfs") for (const lead of ALL_LEADS) {
 }
 
 // An hour is "ready" when every layer and line file for it is saved.
-const need = (lead: number) => MODEL !== "gfs" ? [...FIELD_LAYERS].map((l) => `field/${l}/${lead}`) : [
+const need = (lead: number) => MODEL !== "gfs" || GFSX ? [...FIELD_LAYERS].map((l) => `field/${l}/${lead}`) : [
   `iso/${lead}`,
   ...(MODEL_LEADS.includes(lead) ? [`wind/${lead}`, "z500", "t850", "thickness", "z850"].map((c) => (c.startsWith("wind") ? c : `con/${c}/${lead}`)) : []),
   ...(RAIN_SHORT.includes(lead) ? [`con/snowdepth/${lead}`, ...(MODEL_LEADS.includes(lead) ? [] : [`con/thickness/${lead}`])] : []),
@@ -224,17 +237,18 @@ const ready = ALL_LEADS.filter((ld) => need(ld).every((k) => done.has(k)));
 await put(DONE, JSON.stringify([...done]), "application/json", 0);
 
 // Switch the page to the new run once its first day is there (until then it keeps the old run).
-const firstDay = MODEL_LEADS.filter((l) => l <= 24);
+const firstDay = GFSX ? MODEL_LEADS.slice(0, 8) : MODEL_LEADS.filter((l) => l <= 24);
 const switchNow = !meta || meta.run === run || firstDay.every((l) => ready.includes(l));
 if (switchNow) {
-  const prev = meta && meta.run !== run ? meta.run : meta?.prev;
-  const source = MODEL === "gfs" ? "NOAA GFS 0.5° (open data on AWS) — model forecast, not observation"
+  // Pages keeps only the newest run, so those models have no "run before" to switch to.
+  const prev = PAGES ? undefined : meta && meta.run !== run ? meta.run : meta?.prev;
+  const source = MODEL === "icon" ? "DWD ICON-EU open data, 0.0625° read at 0.125° (Deutscher Wetterdienst) — model forecast, not observation" : MODEL === "gfs" ? "NOAA GFS 0.5° (open data on AWS) — model forecast, not observation"
     : MODEL === "ifs" ? "ECMWF IFS open data, 0.25° (CC BY 4.0) — model forecast, not observation" : "ECMWF AIFS open data, 0.25° (CC BY 4.0) — model forecast, not observation";
   await put(`${P}/meta.json`, JSON.stringify({ run, leads: MODEL_LEADS, rainLeads: RAIN_SHORT, ready, prev, source, model: MODEL, layers: TILE_LAYERS, fields: [...FIELD_LAYERS], area: FIELD_AREA, ranges: FIELD_RANGE } satisfies Meta & Record<string, unknown>), "application/json", 60);
   // Keep only the run on show: every other chart run is deleted (free storage is 10 GB, shared with radar).
   // Only when a NEW run goes on show (4 times a day): listing the bucket counts against
   // Backblaze's free daily transaction cap, and doing it every 5 minutes used it up (15 Nov).
-  if (!local && meta && meta.run !== run && MODEL === "gfs") await deleteOldRuns(new Set([run]));   // ECMWF rows expire by themselves (30 h)
+  if (!local && meta && meta.run !== run && MODEL === "gfs" && !GFSX) await deleteOldRuns(new Set([run]));   // ECMWF rows expire by themselves (30 h)
 }
 console.log(`[charts ${MODEL}] run ${new Date(run).toISOString()}: drew ${drawn} squares, ${ready.length}/${ALL_LEADS.length} hours ready, ${failed} failed, ${Math.round((Date.now() - started) / 1000)} s`);
 

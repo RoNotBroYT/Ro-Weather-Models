@@ -73,6 +73,8 @@ export function decodeGrib2(buf: Buffer): Grib2Field {
     const num = u8(buf, o + 4);
     const sec = buf.subarray(o, o + len);
     if (num === 3) {
+      // 6 Dec: DWD ICON's own triangle grid (template 3.101): just a list of points; their places come from CLAT/CLON.
+      if (u16(sec, 12) === 101) { grid = { ni: u32(sec, 6), nj: 1, lat1: 0, lon1: 0, dLat: 0, dLon: 0 }; o += len; continue; }
       if (u16(sec, 12) !== 0) throw new Error(`grid template 3.${u16(sec, 12)} not supported`);
       const ni = u32(sec, 30), nj = u32(sec, 34);
       const lat1 = s32(sec, 46) / 1e6, lon1 = u32(sec, 50) / 1e6;
