@@ -149,7 +149,7 @@ async function publish() {
   // (the cleanup deletes older pictures, so older frames must not be offered).
   const cutoff = Date.now() - 6 * 3600_000;
   const all = [...new Set([...done, ...([...groups].filter((g) => !unfinished.has(g)))])];
-  const keep = [...all.filter((g) => !/^(s2|s3|sat)\//.test(g) && Number(g.split("/")[1]) > cutoff), ...all.filter((g) => g.startsWith("s3/")).slice(useD1 ? -36 : -80)];
+  const keep = [...all.filter((g) => !/^(s2|s3|sat)\//.test(g) && (Number(g.split("/")[1]) > cutoff || (Number(g.split("/")[1]) > Date.now() - 24 * 3600_000 && Number(g.split("/")[1]) % 1_800_000 === 0))), ...all.filter((g) => g.startsWith("s3/")).slice(useD1 ? -36 : -80)];
   // Still waiting: what this run found waiting, plus last run's blocks not drawn again yet (never dropped unseen).
   const waiting = new Set([...newRedo, ...[...redo].filter((b) => !touched.has(b))]);
   const redoKeep = [...waiting].filter((b) => Number(b.split("/")[1]) > cutoff).map((b) => "redo:" + b);
