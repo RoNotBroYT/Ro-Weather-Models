@@ -14,7 +14,7 @@ export const FIELD_RANGE: Record<string, [number, number]> = {
   pressure: [920, 1070], temperature: [-60, 55], dewpoint: [-70, 40], tmax: [-60, 55], tmin: [-60, 55], t850: [-50, 40],
   wind: [0, 150], gusts: [0, 200], wind850: [0, 200], jet: [0, 300], cape: [0, 8000], shear: [0, 120], lifted: [-20, 50],
   pwat: [0, 90], z500: [460, 610], z850: [90, 180], thickness: [480, 600], freezing: [0, 6500], rain: [0, 60],
-  cloud: [0, 100], snowdepth: [0, 500],
+  cloud: [0, 100], snowdepth: [0, 500], ptype: [0, 4],
 };
 
 export async function fieldFile(layer: GfsLayer, run: number, lead: number): Promise<Buffer> {

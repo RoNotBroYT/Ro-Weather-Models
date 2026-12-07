@@ -28,7 +28,7 @@ import { iconRaw, ICON_LEADS, latestIconRun } from "./icon";
 
 const BUCKET = "https://noaa-gfs-bdp-pds.s3.amazonaws.com";
 export const GFS_LEADS = Array.from({ length: 41 }, (_, i) => i * 3); // 0..120 h
-export type GfsLayer = "pressure" | "temperature" | "wind" | "gusts" | "cape" | "shear" | "rain" | "z500" | "t850" | "thickness" | "winter" | "winterdepth" | "snowdepth" | "cloud" | "raincloud" | "dewpoint" | "tmax" | "tmin" | "wind850" | "lifted" | "pwat" | "jet" | "z850" | "freezing";
+export type GfsLayer = "pressure" | "temperature" | "wind" | "gusts" | "cape" | "shear" | "rain" | "z500" | "t850" | "thickness" | "winter" | "winterdepth" | "snowdepth" | "cloud" | "raincloud" | "dewpoint" | "tmax" | "tmin" | "wind850" | "lifted" | "pwat" | "jet" | "z850" | "freezing" | "ptype";
 /**
  * Winter overview (rain/snow type fill, optional snow depth beneath, thickness + isobar lines):
  * "winter" / "winterdepth" are tile layers, "snowdepth" the snow-lying field (depth shading, lines,
@@ -322,6 +322,8 @@ export function gfsLayer(run: number, lead: number, layer: GfsLayer): Promise<Gl
           return raw(run, lead, "cape");
         case "cloud":
           return map1(await raw(run, lead, "tcdc"), (v) => Math.min(100, Math.max(0, v)));
+        case "ptype":
+          return modelPrecipType(run, lead);
         case "snowdepth":
           return map1(await raw(run, lead, "snod"), (v) => Math.max(0, v * 100)); // m → cm
         case "winter":
@@ -432,4 +434,37 @@ export function sampleGlobalSmooth(f: GlobalGrid, lat: number, lon: number): num
   }
   const out = cr(rows[0], rows[1], rows[2], rows[3], ty);
   return out < lo ? lo : out > hi ? hi : out;
+}
+
+/**
+ * Owner, 7 Dec ("use the real model snow"): each model's OWN precipitation type, one code per grid point:
+ * 0 none, 1 rain, 2 snow, 3 sleet (rain and snow mixed, or ice pellets), 4 freezing rain (or freezing drizzle).
+ * GFS: its categorical CRAIN/CSNOW/CFRZR/CICEP. IFS: its "ptype". ICON-EU: its present-weather code WW.
+ * AIFS (no type field): the snow share of its own precipitation over the last step (sf / tp).
+ */
+export async function modelPrecipType(run: number, lead: number): Promise<GlobalGrid> {
+  const out = (a: GlobalGrid, fn: (i: number) => number): GlobalGrid => { const o = new Float32Array(a.values.length); for (let i = 0; i < o.length; i++) o[i] = fn(i); return { ...a, values: o }; };
+  if (SOURCE === "gfs") {
+    const t = await gfsPrecipType(run, lead).catch((e) => { throw new Error(`GFS ptype not in step ${lead}: ${String(e).slice(0, 80)}`); });
+    return out(t.rain, (i) => t.frzr.values[i] >= 0.5 ? 4 : t.icep.values[i] >= 0.5 || (t.snow.values[i] >= 0.5 && t.rain.values[i] >= 0.5) ? 3 : t.snow.values[i] >= 0.5 ? 2 : t.rain.values[i] >= 0.5 ? 1 : 0);
+  }
+  if (SOURCE === "ifs") {
+    // IFS codes: 1 rain, 3 freezing rain, 5 snow, 6 wet snow, 7 rain and snow, 8 ice pellets, 12 freezing drizzle.
+    const t = await ecRaw("ifs", run, lead, "ptype");
+    const map: Record<number, number> = { 1: 1, 3: 4, 5: 2, 6: 2, 7: 3, 8: 3, 12: 4 };
+    return out(t, (i) => map[Math.round(t.values[i])] ?? 0);
+  }
+  if (SOURCE === "icon") {
+    // WMO 4677 present weather: 56/57/66/67 freezing, 68/69/83/84 rain and snow, 70-79/85/86 snow, 50-67/80-82/95-99 rain.
+    const t = await iconRaw(run, lead, "ww");
+    return out(t, (i) => { const w = Math.round(t.values[i]);
+      return [56, 57, 66, 67].includes(w) ? 4 : [68, 69, 83, 84].includes(w) ? 3 : (w >= 70 && w <= 79) || w === 85 || w === 86 ? 2 : (w >= 50 && w <= 67) || (w >= 80 && w <= 82) || w >= 95 ? 1 : 0; });
+  }
+  const steps = EC_LEADS.aifs, k = steps.indexOf(lead);
+  if (k <= 0) throw new Error("AIFS ptype not in step 0");
+  const [tp, tp0, sf, sf0] = await Promise.all([ecRaw("aifs", run, lead, "tp"), ecRaw("aifs", run, steps[k - 1], "tp"), ecRaw("aifs", run, lead, "sf"), ecRaw("aifs", run, steps[k - 1], "sf")]);
+  // tp and sf are totals since the start, in the same unit (kg/m2 = mm, or metres: then 0.1 mm = 1e-4).
+  let mx = 0; for (const v of tp.values) if (v > mx) mx = v;
+  const wet = mx > 5 ? 0.1 : 1e-4;
+  return out(tp, (i) => { const p = tp.values[i] - tp0.values[i]; if (!(p >= wet)) return 0; const f = (sf.values[i] - sf0.values[i]) / p; return f >= 0.75 ? 2 : f >= 0.25 ? 3 : 1; });
 }

@@ -59,6 +59,8 @@ const put = async (Key: string, body: Buffer | string, type: string, maxAge = 86
   if (!local && !/\/tile\//.test(Key)) {
     chartBackup(Key, body);
     if (PAGES) return;   // GitHub Pages is the store for these (pushed after this step)
+    // 7 Dec: GFS's new files (precipitation type) live on GitHub Pages only: no D1 writes for them.
+    if (/\/ptype\.png$/.test(Key)) return;
     // While our maps service refuses saves, the backup copy is the store: count the file as saved.
     try { return await putMain(Key, body, type, maxAge); } catch (e) { if (d1.limited || /daily limit|some chart files/.test(String(e))) { skipped++; return; } throw e; }
   }
@@ -118,7 +120,10 @@ const leadsFor = (l: string) => (l === "raincloud" || l === "winterdepth" ? RAIN
 const ALL_LEADS = [...new Set([...MODEL_LEADS, ...RAIN_SHORT])].sort((a, b) => a - b);
 // The charts sent as data files: the tile charts' own fields (the overviews are built on the phone from rain, cloud,
 // temperature, pressure, thickness and snow depth).
-const FIELD_LAYERS = new Set<string>([...TILE_LAYERS.filter((l) => l !== "raincloud" && l !== "winterdepth"), "rain", "cloud", ...(MISSING[MODEL].includes("snowdepth" as never) ? [] : ["snowdepth"])]);
+const FIELD_LAYERS = new Set<string>([...TILE_LAYERS.filter((l) => l !== "raincloud" && l !== "winterdepth"), "rain", "cloud", ...(MISSING[MODEL].includes("snowdepth" as never) ? [] : ["snowdepth"]),
+  // 7 Dec (owner: "use the real model snow"): the model's own precipitation type, for the Snow outlook (Pages models only).
+  // GFS days 0-5: the type files go to GitHub Pages only (never D1), like every other model's files.
+  "ptype"]);
 
 // Snow on the ground, once a day (NOAA IMS, see snowcover.ts): a see-through picture for the maps.
 if (!local && d1On && MODEL === "gfs" && !GFSX) try {
@@ -145,8 +150,8 @@ if (!PAGES && !local && d1On) done.add("d1");
 // 4 Dec: a list can say an hour's data files are saved when they are not (ECMWF's files were all missing from D1
 // while its list said 84/84 ready, so nothing was ever drawn again). One look at the first file: missing = draw the files again.
 // 6 Dec: Pages models too (AIFS's old lists came over from D1 days, so its runs were never drawn onto its branch).
-if (!local && (PAGES || d1On) && [...done].some((k) => k.startsWith("field/"))) {
-  const first = [...done].find((k) => k.startsWith("field/"))!;          // field/<layer>/<lead>
+if (!local && (PAGES || d1On) && [...done].some((k) => k.startsWith("field/") && (PAGES || !k.startsWith("field/ptype/")))) {
+  const first = [...done].find((k) => k.startsWith("field/") && (PAGES || !k.startsWith("field/ptype/")))!;          // field/<layer>/<lead>
   const [, l, ld] = first.split("/");
   const r = await fetch(`${PAGES ? CHART_BACKUP : "https://radar.ro-weather.app"}/fields/${P}/${run}/${ld}/${l}.png?n=${Date.now()}`, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
   if (r && r.status === 404) {
@@ -201,7 +206,7 @@ for (const lead of ALL_LEADS) {
   }
   await pool(jsonJobs, 3);
   // 29 Nov (owner: charts drawn on the phone): one small data file per chart for this hour (every model).
-  const fieldLayers = [...FIELD_LAYERS].filter((l) => !(["rain", "cloud", "snowdepth"].includes(l)) || RAIN_SHORT.includes(lead) || MODEL !== "gfs");
+  const fieldLayers = [...FIELD_LAYERS].filter((l) => !(["rain", "cloud", "snowdepth", "ptype"].includes(l)) || RAIN_SHORT.includes(lead) || MODEL !== "gfs");
   await pool(fieldLayers.map((l) => () => group(`field/${l}/${lead}`, async () => {
     if (!leadsFor(l).includes(lead) && !MODEL_LEADS.includes(lead)) return;
     // A chart the model doesn't publish at this hour (AIFS: no water vapour at hour 0) is skipped, not a failure.
@@ -232,7 +237,7 @@ const need = (lead: number) => MODEL !== "gfs" || GFSX ? [...FIELD_LAYERS].map((
   `iso/${lead}`,
   ...(MODEL_LEADS.includes(lead) ? [`wind/${lead}`, "z500", "t850", "thickness", "z850"].map((c) => (c.startsWith("wind") ? c : `con/${c}/${lead}`)) : []),
   ...(RAIN_SHORT.includes(lead) ? [`con/snowdepth/${lead}`, ...(MODEL_LEADS.includes(lead) ? [] : [`con/thickness/${lead}`])] : []),
-  ...[...FIELD_LAYERS].filter((l) => (!["rain", "cloud", "snowdepth"].includes(l) || RAIN_SHORT.includes(lead)) && (leadsFor(l).includes(lead) || MODEL_LEADS.includes(lead))).map((l) => `field/${l}/${lead}`),
+  ...[...FIELD_LAYERS].filter((l) => (!["rain", "cloud", "snowdepth", "ptype"].includes(l) || RAIN_SHORT.includes(lead)) && (leadsFor(l).includes(lead) || MODEL_LEADS.includes(lead))).map((l) => `field/${l}/${lead}`),
 ];
 const ready = ALL_LEADS.filter((ld) => need(ld).every((k) => done.has(k)));
 await put(DONE, JSON.stringify([...done]), "application/json", 0);
