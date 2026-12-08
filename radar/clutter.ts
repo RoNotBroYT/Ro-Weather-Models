@@ -40,7 +40,8 @@ export async function buildClutter(times: number[]): Promise<Uint32Array | null>
         seen++;
         ring += count[rr * cols + cc] / n;
       }
-    if (seen && ring / seen < 0.2) out.push(i);
+    // seen 0: deep inside a big still patch (Dublin, 8 Dec), which is clutter too.
+    if (!seen || ring / seen < 0.2) out.push(i);
   }
   console.log(`clutter: ${out.length} cells from ${n} frames`);
   return Uint32Array.from(out.sort((a, b) => a - b));

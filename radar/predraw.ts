@@ -250,7 +250,8 @@ if (doing("radar")) {
   // so today's pictures use it). See clutter.ts.
   if (doing("radar")) {
     const age = local ? Infinity : await fetch("https://radar.ro-weather.app/clutter.bin", { method: "HEAD" }).then((r) => (r.ok ? Date.now() - Date.parse(r.headers.get("last-modified") ?? "0") : Infinity)).catch(() => Infinity);
-    if (age > 86_400_000) {
+    // Also rebuild once after the 8 Dec fix (big patches like Dublin now listed).
+    if (age > 86_400_000 || Date.now() - age < Date.parse("2026-12-08T13:30:00Z")) {
       const list = await buildClutter([...ok]);
       if (list) {
         const body = Buffer.from(list.buffer);
