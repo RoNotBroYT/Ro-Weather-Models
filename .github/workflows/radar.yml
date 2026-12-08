@@ -103,7 +103,7 @@ jobs:
           done
           # 7 Dec: GFS days 0-5 data files too (its branch also holds line files and old lists: only the data files and run info go).
           if git clone -q --depth 1 --single-branch -b backup-charts-gfs https://github.com/${{ github.repository }}.git b-gfs 2>/dev/null; then
-            mkdir -p site/gfs site/fields && cp b-gfs/gfs/meta.json site/gfs/ && cp -R b-gfs/fields/gfs site/fields/ || true
+            mkdir -p site/gfs site/fields && cp b-gfs/gfs/meta.json site/gfs/ && { cp -R b-gfs/gfs/isobars site/gfs/ || true; } && cp -R b-gfs/fields/gfs site/fields/ || true
           fi
           touch site/.nojekyll
           printf '%s\nat:%s\n' "${{ steps.check.outputs.now }}" "$(date +%s)" > site/shas.txt
