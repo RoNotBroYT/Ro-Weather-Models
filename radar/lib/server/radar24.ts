@@ -241,7 +241,7 @@ function clutterCells(): Promise<Uint32Array | null> {
   if (!cg.__rwClutter || Date.now() - cg.__rwClutter.at > 3_600_000)
     cg.__rwClutter = {
       at: Date.now(),
-      p: fetch(CLUTTER_URL, { signal: AbortSignal.timeout(10_000) })
+      p: fetch(`${CLUTTER_URL}?h=${Math.floor(Date.now() / 3_600_000)}`, { signal: AbortSignal.timeout(10_000) })
         .then(async (r) => (r.ok ? new Uint32Array(await r.arrayBuffer()) : null))
         .catch(() => null),
     };
