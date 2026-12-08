@@ -8,7 +8,7 @@ const Bucket = process.env.R2_BUCKET!;
 // on 15 Nov twice). At most ~12 h of pictures are ever stored now.
 const cutoff = Date.now() - 6 * 3600_000;
 // Half-hour radar frames stay 25 h for the 24 h loop (owner, 7 Dec).
-const halfKeep = (k: string, m: number) => { const t = Number(k.split("/")[1]); return t % 1_800_000 === 0 && m > Date.now() - 25 * 3600_000; };
+const halfKeep = (k: string, m: number) => { const t = Number(k.split("/")[1]); return m > Date.now() - (t % 900_000 === 0 ? 25 : t % 600_000 === 0 ? 13 : 0) * 3600_000; };
 let total = 0;
 for (const Prefix of ["tile/", "data/", "nowcast/", "s2/", "s3/", "sat/", "lightning/", "gfs/"]) {
   // Every stored version and hide marker: a plain delete on Backblaze only hides

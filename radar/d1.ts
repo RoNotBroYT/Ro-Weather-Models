@@ -74,8 +74,10 @@ async function sendOne(recs: Buffer[], what: string) {
 // radar 7 h (the lists offer 6 h), forecast 2 h (only the newest run is shown), satellite 13 h
 // (the 12 h loop), charts 14 h (the newest run and the one before; runs come every 6 h).
 // 24 h loop (owner, 7 Dec): frames on the hour and half hour are kept 25 h, the rest 7 h (fits the free D1 space).
-export const halfHour = (k: string) => { const t = Number(k.split("/")[1]); return t > 0 && t % 1_800_000 === 0; };
-export const keepHours = (k: string) => k.startsWith("fields/") ? 30 : k.startsWith("snowcover/") ? 72 : k.startsWith("lightning/") ? 26 : k.startsWith("tile/") || k.startsWith("data/") || k.startsWith("cells/") ? (halfHour(k) ? 25 : 7) : k.startsWith("nowcast/") ? 2 : k.startsWith("s3/") ? 13 : 14;
+// Owner, 8 Dec: the 24 h loop is 15-min frames back to 24 h, 10-min to 12 h, 5-min for the last 6 h.
+export const frameKeepH = (t: number) => !(t > 0) ? 7 : t % 900_000 === 0 ? 25 : t % 600_000 === 0 ? 13 : 7;
+export const halfHour = (k: string) => frameKeepH(Number(k.split("/")[1])) > 7;
+export const keepHours = (k: string) => k.startsWith("fields/") ? 30 : k.startsWith("snowcover/") ? 72 : k.startsWith("lightning/") ? 26 : k.startsWith("tile/") || k.startsWith("data/") || k.startsWith("cells/") ? frameKeepH(Number(k.split("/")[1])) : k.startsWith("nowcast/") ? 2 : k.startsWith("s3/") ? 13 : 14;
 
 export async function flush(g: string, _hours?: number) {
   const gm = pending.get(g);
