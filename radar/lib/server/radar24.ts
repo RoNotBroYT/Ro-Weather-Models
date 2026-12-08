@@ -277,17 +277,34 @@ export async function withClutterRemoved(o: OperaFile | null): Promise<OperaFile
       if (c < c0 || c >= c1) continue;
       const i = (r - r0) * w + (c - c0);
       if (!isEcho(src[i])) continue;
-      let wet = 0, seen = 0;
+      let wet = 0, seen = 0, ringMax = -Infinity;
       for (const [dr, dc] of RING) {
         const rr = r - r0 + dr, cc = c - c0 + dc;
         if (rr < 0 || rr >= h || cc < 0 || cc >= w) continue;
         if (listed.has((rr + r0) * cols + cc + c0)) continue;
         seen++;
-        if (isEcho(src[rr * w + cc])) wet++;
+        const v = src[rr * w + cc];
+        if (isEcho(v)) { wet++; ringMax = Math.max(ringMax, v); }
       }
-      if (seen && wet / seen >= 0.5) continue; // real rain all around it: keep
+      if (seen && wet / seen >= 0.5) {
+        // Real rain all around it: keep, but never stronger than that rain (owner, 8 Dec:
+        // Dublin's clutter on top of drizzle looked like a severe thunderstorm).
+        if (src[i] > ringMax) { out ??= Float64Array.from(src); out[i] = ringMax; }
+        continue;
+      }
       out ??= Float64Array.from(src);
       out[i] = o.undetect;
+    }
+    // Lone strong spikes anywhere (clutter not on the list yet, ships, turbines): a 30 dBZ+
+    // pixel with fewer than 2 of its 8 neighbours at 20 dBZ+ is not a real shower.
+    const strong = (v: number, d: number) => v !== o.nodata && v !== o.undetect && Number.isFinite(v) && v * o.gain + o.offset >= d;
+    const base = out ?? src;
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      if (!strong(base[i], 30)) continue;
+      let n = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dy || dx) && strong(base[i + dy * w + dx], 20)) n++;
+      if (n < 2) { out ??= Float64Array.from(src); out[i] = o.undetect; }
     }
     return out ?? src;
   };
