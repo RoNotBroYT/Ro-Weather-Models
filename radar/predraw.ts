@@ -130,6 +130,14 @@ async function makeSheet(k: string, a: readonly [number, number, number, number,
   const out = Buffer.from(await c.encode("webp", 92));
   await (useD1 ? putFile(k, out) : local ? fs.mkdir(`out/${k.replace(/\/[^/]+$/, "")}`, { recursive: true }).then(() => fs.writeFile(`out/${k}`, out)) : put(k, out));
   sheetsMade.set(`${k.replace(/\/sheet\d+\.webp$/, "")}|${a[0]}`, [x0, x1, y0, y1]);
+  // 9 Dec (owner: small pictures first, like Zoom Earth): the UK picture again at half width and height ("sheet9",
+  // a quarter of the pixels), so the app can make a whole loop ready at once and sharpen near the frame on show.
+  if (a[0] === 6) {
+    const s = createCanvas(c.width / 2, c.height / 2), sg = s.getContext("2d");
+    sg.drawImage(c, 0, 0, s.width, s.height);
+    const small = Buffer.from(await s.encode("webp", 85)), k9 = k.replace(/sheet6\.webp$/, "sheet9.webp");
+    await (useD1 ? putFile(k9, small) : local ? fs.writeFile(`out/${k9}`, small) : put(k9, small));
+  }
 }
 async function pool(jobs: (() => Promise<void>)[], n = 8) {
   let i = 0;
