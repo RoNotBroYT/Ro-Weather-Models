@@ -11,7 +11,7 @@
  * Old pictures are removed by the bucket's 2-day rule.
  */
 import "./count";
-import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { kvGet, kvPut } from "./kv";
 import { lonLatToGrid } from "./lib/server/operaRadar";
 import { d1On, hold, flush, pending, putFile, blockOf, sheetsMade } from "./d1";
@@ -244,14 +244,20 @@ if (doing("radar")) {
   await Promise.all(sheets);
   await publish();
   await saveCells(latest).catch((e) => console.warn("cells", String(e).slice(0, 200)));
-  await check(times.filter((t) => t !== latest));
+  // 9 Dec: clutter.bin's age from Backblaze itself. The Worker sends no last-modified, so the age read as 26 years
+  // and the list was rebuilt (98 scans downloaded) every 5 minutes. Now: once a day.
+  const clutterAge = local ? Infinity : await s3.send(new HeadObjectCommand({ Bucket, Key: "clutter.bin" }))
+    .then((r) => Date.now() - (r.LastModified?.getTime() ?? 0)).catch(() => Infinity);
+  const rebuild = doing("radar") && clutterAge > 86_400_000;
+  // 9 Dec: only download the scans of frames still to draw (every older scan, ~2 MB each, was fetched every run),
+  // unless the clutter list is being rebuilt, which reads them all.
+  const todoTime = (t: number) => !done.has(`tile/${t}`) || !done.has(`data/${t}.png`) || [...redo].some((b) => b.startsWith(`tile/${t}/`));
+  await check(times.filter((t) => t !== latest && (rebuild || todoTime(t))));
   for (const t of times.filter((t) => t !== latest && ok.has(t))) scanJobs(t, jobs);
   // Once a day: rebuild the clutter list from the past day's frames (before drawing,
   // so today's pictures use it). See clutter.ts.
-  if (doing("radar")) {
-    const age = local ? Infinity : await fetch("https://radar.ro-weather.app/clutter.bin", { method: "HEAD" }).then((r) => (r.ok ? Date.now() - Date.parse(r.headers.get("last-modified") ?? "0") : Infinity)).catch(() => Infinity);
-    // Also rebuild once after the 8 Dec fix (big patches like Dublin now listed).
-    if (age > 86_400_000 || Date.now() - age < Date.parse("2026-12-08T15:00:00Z")) {
+  if (rebuild) {
+    {
       const list = await buildClutter([...ok]);
       if (list) {
         const body = Buffer.from(list.buffer);
