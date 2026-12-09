@@ -32,7 +32,9 @@ setSource(MODEL);
 const P = GFSX ? "gfsx" : MODEL === "gfs" ? "gfs" : MODEL === "ifs" ? "ecmwf" : MODEL;
 const PAGES = GFSX || MODEL === "aifs" || MODEL === "icon" || MODEL === "ifs";   // 6 Dec: ECMWF too (the Worker's daily limit kept refusing its saves)
 import { renderGfsTile, gfsIsobars, gfsContours, gfsWindGrid } from "./lib/server/gfsRender";
-import { fieldFile, FIELD_AREA, FIELD_RANGE } from "./lib/server/fields";
+import { fieldFile, FIELD_AREA, FINE_AREA, FIELD_RANGE } from "./lib/server/fields";
+// 9 Dec: ECMWF IFS (9 km) and ICON-EU (full 0.0625 deg) over the UK and near Europe only; the rest keep the wide area.
+const FAREA = MODEL === "ifs" || MODEL === "icon" ? FINE_AREA : FIELD_AREA;
 
 const CHART_BACKUP = `https://raw.githubusercontent.com/RoNotBroYT/Ro-Weather-Models/backup-charts-${P}`;
 const { mkdirSync, writeFileSync } = await import("node:fs");
@@ -143,6 +145,11 @@ if (run == null) { console.log(`no complete ${MODEL} run found`); process.exit(0
 type Meta = { run: number; leads: number[]; rainLeads: number[]; ready: number[]; source: string; prev?: number };
 const meta = await getJson<Meta | null>(`${P}/meta.json`, null);
 lastMeta = meta ? JSON.stringify(meta) : "";
+// 9 Dec: a run already on show at the old area is left as it is (its files would be overwritten under the app);
+// the new area starts with the next run.
+if (meta && meta.run === run && JSON.stringify((meta as { area?: unknown }).area ?? FIELD_AREA) !== JSON.stringify(FAREA)) {
+  console.log(`[charts ${MODEL}] run on show uses the old area; the new one starts next run`); process.exit(0);
+}
 const DONE = MODEL === "gfs" && !GFSX ? `done-charts-${run}.json` : `done-charts-${P}-${run}.json`;
 // "d1" marks a list whose files are in D1; an older one (files in Backblaze) starts afresh.
 const done = new Set(await getJson<string[]>(DONE, []).then((l) => (!PAGES && !local && d1On && !l.includes("d1") ? [] : l)));
@@ -210,7 +217,7 @@ for (const lead of ALL_LEADS) {
   await pool(fieldLayers.map((l) => () => group(`field/${l}/${lead}`, async () => {
     if (!leadsFor(l).includes(lead) && !MODEL_LEADS.includes(lead)) return;
     // A chart the model doesn't publish at this hour (AIFS: no water vapour at hour 0) is skipped, not a failure.
-    const f = await fieldFile(l as never, run, lead).catch((e) => { if (/not in step/.test(String(e))) return null; throw e; });
+    const f = await fieldFile(l as never, run, lead, FAREA).catch((e) => { if (/not in step/.test(String(e))) return null; throw e; });
     if (f) await put(`fields/${P}/${run}/${lead}/${l}.png`, f, "image/png");
   })), 4);
 }
@@ -249,9 +256,9 @@ if (switchNow) {
   // Pages keeps only the newest run, so those models have no "run before" to switch to.
   // ECMWF keeps the run before on its branch too (owner, 6 Dec: the 00Z|12Z switch), the other Pages models only the newest.
   const prev = PAGES && MODEL !== "ifs" ? undefined : meta && meta.run !== run ? meta.run : meta?.prev;
-  const source = MODEL === "icon" ? "DWD ICON-EU open data, 0.0625° read at 0.125° (Deutscher Wetterdienst) — model forecast, not observation" : MODEL === "gfs" ? "NOAA GFS 0.5° (open data on AWS) — model forecast, not observation"
-    : MODEL === "ifs" ? "ECMWF IFS open data, 0.25° (CC BY 4.0) — model forecast, not observation" : "ECMWF AIFS open data, 0.25° (CC BY 4.0) — model forecast, not observation";
-  await put(`${P}/meta.json`, JSON.stringify({ run, leads: MODEL_LEADS, rainLeads: RAIN_SHORT, ready, prev, source, model: MODEL, layers: TILE_LAYERS, fields: [...FIELD_LAYERS], area: FIELD_AREA, ranges: FIELD_RANGE } satisfies Meta & Record<string, unknown>), "application/json", 60);
+  const source = MODEL === "icon" ? "DWD ICON-EU open data, 0.0625° (Deutscher Wetterdienst) — model forecast, not observation" : MODEL === "gfs" ? "NOAA GFS 0.5° (open data on AWS) — model forecast, not observation"
+    : MODEL === "ifs" ? "ECMWF IFS open data, 9 km / 0.1° (CC BY 4.0) — model forecast, not observation" : "ECMWF AIFS open data, 0.25° (CC BY 4.0) — model forecast, not observation";
+  await put(`${P}/meta.json`, JSON.stringify({ run, leads: MODEL_LEADS, rainLeads: RAIN_SHORT, ready, prev, source, model: MODEL, layers: TILE_LAYERS, fields: [...FIELD_LAYERS], area: FAREA, prevArea: meta && meta.run !== run ? (meta as { area?: unknown }).area : (meta as { prevArea?: unknown } | null)?.prevArea, ranges: FIELD_RANGE } satisfies Meta & Record<string, unknown>), "application/json", 60);
   // Keep only the run on show: every other chart run is deleted (free storage is 10 GB, shared with radar).
   // Only when a NEW run goes on show (4 times a day): listing the bucket counts against
   // Backblaze's free daily transaction cap, and doing it every 5 minutes used it up (15 Nov).

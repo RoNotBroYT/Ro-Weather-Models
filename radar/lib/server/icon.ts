@@ -1,7 +1,7 @@
 /**
  * DWD ICON-EU for Charts (owner, 6 Dec): Germany's weather service's European model, free open data
  * (opendata.dwd.de, credit "Deutscher Wetterdienst"). One GRIB2 file per field and hour on a
- * 0.0625 deg grid (29.5-70.5 N, 23.5 W-62.5 E). We read it at 0.125 deg (every other point, ~13 km)
+ * 0.0625 deg grid (29.5-70.5 N, 23.5 W-62.5 E). Since 9 Dec we keep the full 0.0625 deg over the UK and near Europe
  * so the data files stay small. Fields come back as a regional grid (lat0/lon0 = its north-west corner).
  */
 import { decodeGrib2 } from "./grib2";
@@ -35,8 +35,8 @@ export async function latestIconRun(): Promise<number | null> {
   return null;
 }
 
-// Our grid for ICON-EU: 0.125 deg from 70.5 N / 23.5 W to 29.5 N / 62.5 E (row 0 = north).
-const RES = 0.125, NORTH = 70.5, SOUTH = 29.5, WEST = -23.5, EAST = 62.5;
+// Our grid for ICON-EU (9 Dec, owner: sharper): the model's own 0.0625 deg over the UK and near Europe (row 0 = north).
+const RES = 0.0625, NORTH = 64, SOUTH = 38, WEST = -16, EAST = 22;
 const NI = Math.round((EAST - WEST) / RES) + 1, NJ = Math.round((NORTH - SOUTH) / RES) + 1;
 
 async function plain(u: string): Promise<Float32Array> {
@@ -92,6 +92,19 @@ export function iconRaw(run: number, step: number, field: string): Promise<Globa
           if (c >= 0 && v === v) { sum[c] += v; n[c]++; }
         }
         for (let c = 0; c < sum.length; c++) sum[c] = n[c] ? sum[c] / n[c] : NaN;
+        // At the model's own spacing a few squares get no point; they take the mean of their filled neighbours.
+        for (let pass = 0; pass < 2; pass++) {
+          const src = sum.slice();
+          for (let y = 0; y < NJ; y++) for (let x = 0; x < NI; x++) {
+            const c = y * NI + x; if (src[c] === src[c]) continue;
+            let t = 0, k = 0;
+            for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+              const yy = y + dy, xx = x + dx; if (yy < 0 || yy >= NJ || xx < 0 || xx >= NI) continue;
+              const v = src[yy * NI + xx]; if (v === v) { t += v; k++; }
+            }
+            if (k >= 3) sum[c] = t / k;
+          }
+        }
         return { values: sum, ni: NI, nj: NJ, lat0: NORTH, lon0: WEST, res: RES };
       } finally { await rm(dir, { recursive: true, force: true }); }
     })();

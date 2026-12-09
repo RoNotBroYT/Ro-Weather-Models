@@ -3,7 +3,7 @@
  * CC BY 4.0 (credit "ECMWF"). Files: https://data.ecmwf.int/forecasts/<date>/<hh>z/<model>/0p25/oper/, one GRIB2 per
  * step with a JSON index. Their packing (CCSDS, template 5.42) is turned into plain packing by ECMWF's own free tool
  * (eccodes' grib_set) before our reader decodes it. Fields come back on the same layout as GFS (row 0 = 90 N,
- * col 0 = 0 E) but at 0.25 deg: 1440 x 721.
+ * col 0 = 0 E) but at 0.25 deg: 1440 x 721 (IFS at 0.1 deg since 9 Dec: 3600 x 1801).
  */
 import { decodeGrib2 } from "./grib2";
 import { execFile } from "child_process";
@@ -18,8 +18,11 @@ export type EcModel = "ifs" | "aifs";
 const BASE = "https://data.ecmwf.int/forecasts";
 const ymd = (t: number) => new Date(t).toISOString().slice(0, 10).replace(/-/g, "");
 const hh = (t: number) => String(new Date(t).getUTCHours()).padStart(2, "0");
-const file = (m: EcModel, run: number, step: number) =>
-  `${BASE}/${ymd(run)}/${hh(run)}z/${m === "ifs" ? "ifs" : "aifs-single"}/0p25/oper/${ymd(run)}${hh(run)}0000-${step}h-oper-fc`;
+// Owner, 9 Dec: the main model (IFS) at its full 9 km (0.1 deg), free and open since 20 Oct 2026. Those files are split
+// into surface (-sfc) and pressure-level (-pl) parts and come out about 2 hours after the 0.25 deg ones. AIFS stays 0.25.
+const NINE = (m: EcModel) => m === "ifs";
+const file = (m: EcModel, run: number, step: number, pl = false) =>
+  `${BASE}/${ymd(run)}/${hh(run)}z/${m === "ifs" ? "ifs" : "aifs-single"}/${NINE(m) ? "0p1" : "0p25"}/oper/${ymd(run)}${hh(run)}0000-${step}h-oper-fc${NINE(m) ? (pl ? "-pl" : "-sfc") : ""}`;
 
 /** The longest each offers (owner: longest forecast each model has): 00/12 UTC runs to 15 days. */
 export const EC_LEADS: Record<EcModel, number[]> = {
@@ -28,8 +31,8 @@ export const EC_LEADS: Record<EcModel, number[]> = {
 };
 
 const idxCache = new Map<string, Promise<any[]>>();
-function index(m: EcModel, run: number, step: number) {
-  const u = file(m, run, step) + ".index";
+function index(m: EcModel, run: number, step: number, pl = false) {
+  const u = file(m, run, step, pl) + ".index";
   let p = idxCache.get(u);
   if (!p) {
     p = fetch(u, { signal: AbortSignal.timeout(20_000) }).then(async (r) => {
@@ -61,9 +64,10 @@ export function ecRaw(m: EcModel, run: number, step: number, field: string): Pro
   if (!p) {
     p = (async () => {
       const [param, level] = field.split("@");
-      const e = (await index(m, run, step)).find((j) => j.param === param && (level ? String(j.levelist) === level : j.levtype !== "pl"));
+      const pl = NINE(m) && !!level;
+      const e = (await index(m, run, step, pl)).find((j) => j.param === param && (level ? String(j.levelist) === level : j.levtype !== "pl"));
       if (!e) throw new Error(`ECMWF ${m}: ${field} not in step ${step}`);
-      const r = await fetch(file(m, run, step) + ".grib2", { headers: { Range: `bytes=${e._offset}-${e._offset + e._length - 1}` }, signal: AbortSignal.timeout(60_000) });
+      const r = await fetch(file(m, run, step, pl) + ".grib2", { headers: { Range: `bytes=${e._offset}-${e._offset + e._length - 1}` }, signal: AbortSignal.timeout(60_000) });
       if (r.status !== 206 && r.status !== 200) throw new Error(`ECMWF download ${r.status}`);
       const dir = await mkdtemp(join(tmpdir(), "ec-"));
       try {

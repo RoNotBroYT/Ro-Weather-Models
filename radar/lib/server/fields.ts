@@ -9,6 +9,12 @@ import { createCanvas } from "@napi-rs/canvas";
 
 /** Europe + North Atlantic + a margin (lows forming over Newfoundland, the Mediterranean, Scandinavia). */
 export const FIELD_AREA = { north: 75, south: 25, west: -65, east: 45 } as const;
+/**
+ * Owner, 9 Dec ("ECMWF 9 km, ICON sharper"): the fine models cover the UK and the nearer parts of Europe only, so their
+ * files stay about the size they were (GitHub Pages holds every model's run in 1 GB). Iceland to Spain, Ireland to Poland.
+ */
+export const FINE_AREA = { north: 64, south: 38, west: -16, east: 22 } as const;
+export type FieldArea = { north: number; south: number; west: number; east: number };
 /** Fixed value range per chart (the app reads it from the meta file): wide enough never to clip. */
 export const FIELD_RANGE: Record<string, [number, number]> = {
   pressure: [920, 1070], temperature: [-60, 55], dewpoint: [-70, 40], tmax: [-60, 55], tmin: [-60, 55], t850: [-50, 40],
@@ -17,11 +23,11 @@ export const FIELD_RANGE: Record<string, [number, number]> = {
   cloud: [0, 100], snowdepth: [0, 500], ptype: [0, 4],
 };
 
-export async function fieldFile(layer: GfsLayer, run: number, lead: number): Promise<Buffer> {
+export async function fieldFile(layer: GfsLayer, run: number, lead: number, area: FieldArea = FIELD_AREA): Promise<Buffer> {
   const g = await gfsLayer(run, lead, layer);
   // ICON-EU is a regional grid (its own corner and spacing); the global models start at 90 N, 0 E.
   const res = g.res ?? 360 / g.ni, lat0 = g.lat0 ?? 90, lon0 = g.lon0 ?? 0, [lo, hi] = FIELD_RANGE[layer] ?? [0, 1];
-  const A = FIELD_AREA;
+  const A = area;
   const W = Math.round((A.east - A.west) / res) + 1, H = Math.round((A.north - A.south) / res) + 1;
   const c = createCanvas(W, H), ctx = c.getContext("2d"), img = ctx.createImageData(W, H);
   for (let y = 0; y < H; y++) {
