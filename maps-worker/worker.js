@@ -237,7 +237,7 @@ export default {
     }
     // Chart line files and wind grids, stored whole in D1 under their own address.
     // 24 Nov: + each radar frame's ready-made world / Europe / UK pictures ("tile/<t>/sheet4.webp").
-    if (env.T0 && (/^((gfs|ecmwf|aifs)\/(isobars|contours|windgrid)|lightning|snowcover|cells|fields)\//.test(key) || /^(ecmwf|aifs)\/meta\.json$|^done-charts-/.test(key) || /^(tile|nowcast)\/[\d/]+\/sheet\d\.webp$/.test(key))) {
+    if (env.T0 && (/^((gfs|ecmwf|aifs)\/(isobars|contours|windgrid)|lightning|snowcover|cells|fields)\//.test(key) || /^(ecmwf|aifs)\/meta\.json$|^done-charts-/.test(key) || /^(tile|nowcast)\/[\d/]+\/sheet\d(\.webp|p\.png)$/.test(key))) {
       const row = await shard(env, key).prepare("SELECT data FROM tiles WHERE k = ? AND part = 0").bind(key).first().catch(() => null);
       if (row) {
         // Live lightning changes every 20 s, its list every 5 min, the newest storm cells every 5 min; the rest never changes.

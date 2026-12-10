@@ -130,6 +130,17 @@ async function makeSheet(k: string, a: readonly [number, number, number, number,
   const out = Buffer.from(await c.encode("webp", 92));
   await (useD1 ? putFile(k, out) : local ? fs.mkdir(`out/${k.replace(/\/[^/]+$/, "")}`, { recursive: true }).then(() => fs.writeFile(`out/${k}`, out)) : put(k, out));
   sheetsMade.set(`${k.replace(/\/sheet\d+\.webp$/, "")}|${a[0]}`, [x0, x1, y0, y1]);
+  // 10 Dec (owner: full quality for the whole loop in a quarter of the phone's memory): the same picture as 1 byte a
+  // pixel - a PNG with its own best 256 colours (see-through edges included, no dither), lossless after that. The app
+  // keeps the numbers and turns them into colours while drawing.
+  if (a[0] >= 4) {
+    const sharp = (await import("sharp")).default;
+    const id = g.getImageData(0, 0, c.width, c.height);
+    const p8 = await sharp(Buffer.from(id.data.buffer, id.data.byteOffset, id.data.byteLength), { raw: { width: c.width, height: c.height, channels: 4 } })
+      .png({ palette: true, colours: 256, dither: 0, effort: 4, compressionLevel: 9 }).toBuffer();
+    const kp = k.replace(/sheet(\d+)\.webp$/, "sheet$1p.png");
+    await (useD1 ? putFile(kp, p8) : local ? fs.writeFile(`out/${kp}`, p8) : put(kp, p8, "image/png"));
+  }
   // 9 Dec (owner: small pictures first, like Zoom Earth): the UK picture again at half width and height ("sheet9",
   // a quarter of the pixels), so the app can make a whole loop ready at once and sharpen near the frame on show.
   if (a[0] === 6) {
