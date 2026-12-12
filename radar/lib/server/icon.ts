@@ -36,7 +36,7 @@ export async function latestIconRun(): Promise<number | null> {
 }
 
 // Our grid for ICON-EU (9 Dec, owner: sharper): the model's own 0.0625 deg over the UK and near Europe (row 0 = north).
-const RES = 0.0625, NORTH = 64, SOUTH = 38, WEST = -16, EAST = 22;
+const RES = 0.09375, NORTH = 72, SOUTH = 30, WEST = -12, EAST = 40;   // 12 Dec: = FINE_AREA in fields.ts (keep the two the same)
 const NI = Math.round((EAST - WEST) / RES) + 1, NJ = Math.round((NORTH - SOUTH) / RES) + 1;
 
 async function plain(u: string): Promise<Float32Array> {

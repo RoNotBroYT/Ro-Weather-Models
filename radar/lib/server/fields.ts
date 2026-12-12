@@ -12,8 +12,10 @@ export const FIELD_AREA = { north: 75, south: 25, west: -65, east: 45 } as const
 /**
  * Owner, 9 Dec ("ECMWF 9 km, ICON sharper"): the fine models cover the UK and the nearer parts of Europe only, so their
  * files stay about the size they were (GitHub Pages holds every model's run in 1 GB). Iceland to Spain, Ireland to Poland.
+ * 12 Dec (owner: Scandinavia was cut off at 64 N / 22 E): now every area the app offers except the North Atlantic
+ * (Scandinavia & the north to 72 N, North East Europe to 40 E, Mediterranean to 30 N). Keep icon.ts's grid the same.
  */
-export const FINE_AREA = { north: 64, south: 38, west: -16, east: 22 } as const;
+export const FINE_AREA = { north: 72, south: 30, west: -12, east: 40 } as const;
 export type FieldArea = { north: number; south: number; west: number; east: number };
 /** Fixed value range per chart (the app reads it from the meta file): wide enough never to clip. */
 export const FIELD_RANGE: Record<string, [number, number]> = {
