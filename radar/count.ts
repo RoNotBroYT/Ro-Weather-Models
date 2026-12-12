@@ -32,12 +32,20 @@ process.on("exit", report);
 const SHARE: Record<string, number> = { radar: 10000, forecast: 8000, lightning: 11000, sat: 16000, charts: 12000, ecmwf: 4000, aifs: 4000 };
 const PART = process.env.CHART_MODEL === "ifs" ? "ecmwf" : process.env.CHART_MODEL === "aifs" ? "aifs" : process.env.PART ?? "";
 const KEY = process.env.MAPS_PUT_KEY;
+// RW_BACKUP_ONLY=1 forces the backup-only mode (a local dry run).
+if (process.env.RW_BACKUP_ONLY === "1") (globalThis as { __rwBackupOnly?: boolean }).__rwBackupOnly = true;
 if (KEY && SHARE[PART]) {
   const b = await real("https://radar.ro-weather.app/_budget", { headers: { "x-put-key": KEY }, signal: AbortSignal.timeout(10_000) })
     .then((r) => (r.ok ? r.json() : null)).catch(() => null) as { used?: Record<string, number> } | null;
   const used = b?.used?.[`calls-${PART}`] ?? 0;
   console.log(`[worker-cap] ${PART}: ${used} of ${SHARE[PART]} calls used today`);
-  if (used >= SHARE[PART]) { console.log(`[worker-cap] ${PART} is over today's share: run skipped`); process.exit(0); }
+  // 12 Dec (owner: radar froze for hours at the cap): the radar part then runs "backup only" (predraw.ts): the newest
+  // frames' whole-area pictures go to the backup branch alone, with no Worker call at all (any is refused below).
+  if (used >= SHARE[PART] && PART === "radar" && process.env.RW_NO_BACKUP_ONLY !== "1") {
+    console.log(`[worker-cap] ${PART} is over today's share: backup-only run (newest frames to branch backup-${PART}, no Worker calls)`);
+    (globalThis as { __rwBackupOnly?: boolean }).__rwBackupOnly = true;
+  } else if (used >= SHARE[PART]) { console.log(`[worker-cap] ${PART} is over today's share: run skipped`); process.exit(0); }
+  if (!(globalThis as { __rwBackupOnly?: boolean }).__rwBackupOnly) {
   let sent: Promise<unknown> | null = null;
   const send = () => (sent ??= real("https://radar.ro-weather.app/_calls", { method: "POST", headers: { "x-put-key": KEY, "Content-Type": "application/json" },
     body: JSON.stringify({ part: PART, n: [...counts.values()].reduce((a, c) => a + c, 0) + 2 }), signal: AbortSignal.timeout(10_000) }).catch(() => null));
@@ -54,5 +62,12 @@ if (KEY && SHARE[PART]) {
     } catch { /* never block the exit */ }
     return realExit(code);
   }) as typeof process.exit;
+  }
 }
+// Backup only: every call to the Worker is refused (a hard stop; nothing counted, nothing reported).
+if ((globalThis as { __rwBackupOnly?: boolean }).__rwBackupOnly) globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+  const u = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  if (u.includes("radar.ro-weather.app")) return Promise.reject(new Error(`backup-only: no Worker calls (${u.slice(0, 80)})`));
+  return real(input as never, init);
+}) as typeof fetch;
 export {};

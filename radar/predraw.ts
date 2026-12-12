@@ -14,6 +14,7 @@ import "./count";
 import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { kvGet, kvPut } from "./kv";
 import { lonLatToGrid } from "./lib/server/operaRadar";
+import { backupKeep } from "./backup";
 import { d1On, hold, flush, pending, putFile, blockOf, sheetsMade } from "./d1";
 import { wetBulbNow, wetBulbSettled } from "./lib/server/wetbulb";
 import { historyTimes, latestOperaTime, opera, renderTile, renderData } from "./lib/server/radar24";
@@ -35,6 +36,11 @@ let started = Date.now();
 const PART = process.env.PART ?? "all";
 const doing = (k: string) => PART === "all" || PART === k;
 const DONE = `done-${PART}.json`;
+// 12 Dec (owner): the radar part over its daily Worker share (count.ts) runs "backup only": the newest hour's frames,
+// whole-area pictures only (no close-ups, no rain numbers), saved for branch backup-radar alone (backup-push.sh).
+// No Worker, KV or D1 call and no Backblaze upload; the site lists them from the backup list when the main list is stale.
+const backupOnly = PART === "radar" && (globalThis as { __rwBackupOnly?: boolean }).__rwBackupOnly === true;
+const BACKUP_MIN = Number(process.env.RW_BACKUP_MIN) || 60;
 
 // The squares people open: the UK at zoom 4–6, Europe at 3, the world at 2.
 const VIEW: [number, number, number][] = [];
@@ -44,13 +50,16 @@ for (const [z, x0, x1, y0, y1] of AREA)
   for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) VIEW.push([z, x, y]);
 
 // No R2 keys (a local test): write into ./out instead.
-const local = !process.env.R2_ENDPOINT;
+const local = !process.env.R2_ENDPOINT && !backupOnly;
 const fs = await import("fs/promises");
 // What earlier runs finished, in one small file (checking each picture in R2
 // would be ~2 million reads a day, past the free allowance).
 const readDone = async (): Promise<string[]> => {
   try {
     if (local) return JSON.parse(await fs.readFile(`out/${DONE}`, "utf8"));
+    // Backup only: what the backup branch already holds (raw GitHub, free), so those frames aren't drawn again.
+    if (backupOnly) return await fetch(`https://raw.githubusercontent.com/${process.env.GITHUB_REPOSITORY ?? "RoNotBroYT/Ro-Weather-Models"}/backup-radar/lists/backup-radar.json?r=${Date.now()}`, { signal: AbortSignal.timeout(15_000) })
+      .then((r) => (r.ok ? r.json() : [])).catch(() => []);
     // Through the Worker first (it serves the D1 copy; 23 Nov: KV's daily writes ran out, its copy went stale and every
     // run redrew everything since), then KV, then Backblaze.
     const w = await fetch(`https://radar.ro-weather.app/${DONE}?r=${Date.now()}`, { signal: AbortSignal.timeout(15_000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
@@ -62,7 +71,7 @@ const readDone = async (): Promise<string[]> => {
   } catch { return []; }
 };
 // "d1" in a list marks frames saved to D1; an older list (frames in Backblaze) is started afresh.
-const done = new Set(await readDone().then((l) => (process.env.MAPS_PUT_KEY && process.env.R2_ENDPOINT && !l.includes("d1") ? [] : l)));
+const done = new Set(await readDone().then((l) => (!backupOnly && process.env.MAPS_PUT_KEY && process.env.R2_ENDPOINT && !l.includes("d1") ? [] : l)));
 // Blocks of a listed radar frame still waiting for a late radar (23 Nov): kept in the list as "redo:<block>",
 // drawn again (whole block, so its stored row is complete) until every square in them is final.
 const redo = new Set([...done].filter((g) => g.startsWith("redo:")).map((g) => g.slice(5)));
@@ -71,8 +80,8 @@ const newRedo = new Set<string>();
 const touched = new Set<string>();   // redo blocks drawn again this run
 const exists = async (Key: string) => { const b = blockOf(Key); if (b && redo.has(b)) return false; return done.has(Key.replace(/\/\d+\/\d+\/\d+(@2x)?\.webp$/, "")); };
 // Drawn pictures go to Cloudflare D1 through radar.ro-weather.app (see d1.ts).
-const useD1 = !local && d1On;
-const put = (Key: string, buf: Buffer, type = "image/webp") => useD1 && hold(Key, buf) ? Promise.resolve() : local ? fs.mkdir(`out/${Key.replace(/\/[^/]+$/, "")}`, { recursive: true }).then(() => fs.writeFile(`out/${Key}`, buf)) :
+const useD1 = !local && d1On && !backupOnly;
+const put = (Key: string, buf: Buffer, type = "image/webp") => backupOnly ? Promise.resolve(backupKeep(Key, buf)) : useD1 && hold(Key, buf) ? Promise.resolve() : local ? fs.mkdir(`out/${Key.replace(/\/[^/]+$/, "")}`, { recursive: true }).then(() => fs.writeFile(`out/${Key}`, buf)) :
   s3.send(new PutObjectCommand({ Bucket, Key, Body: buf, ContentType: type, CacheControl: "public, max-age=86400, immutable" }));
 
 let failed = false;
@@ -159,6 +168,7 @@ async function pool(jobs: (() => Promise<void>)[], n = 8) {
 /** Saves every finished frame's pictures and writes the list of done frames (what the app and site read). */
 let lastBody: Buffer | null = null;
 async function publish() {
+  if (backupOnly) return;   // backup-push.sh writes the backup list from the pictures kept
   // Send each finished frame's pictures (unfinished ones are drawn again next run).
   for (const g of [...pending.keys()]) {
     if (!groups.has(g) || unfinished.has(g)) continue;
@@ -209,6 +219,10 @@ if (PART === "lightning") {
   process.exit(0);
 }
 
+// Backup only: the clutter list straight from Backblaze (one download a run), not through the Worker
+// (radar24.ts keeps it in globalThis.__rwClutter; set before any radar file is read).
+if (backupOnly && process.env.R2_ENDPOINT) (globalThis as { __rwClutter?: unknown }).__rwClutter = { at: Date.now(), p: s3.send(new GetObjectCommand({ Bucket, Key: "clutter.bin" }))
+  .then(async (r) => new Uint32Array((await r.Body!.transformToByteArray()).slice().buffer)).catch(() => null) };
 const latest = await latestOperaTime();
 // Rain / sleet / snow by wet-bulb (wetbulb.ts): load the ICON-EU fields, ground heights and
 // airports BEFORE drawing (they take a minute or two), so every picture uses them; the drawing
@@ -241,8 +255,8 @@ const jobs: (() => Promise<void>)[] = [];
 // Scan by scan, newest first (23 Nov: all the rain data came before any picture, so the newest scan waited).
 const newestJobs: (() => Promise<void>)[] = [];
 const scanJobs = (t: number, list: (() => Promise<void>)[]) => {
-  list.push(() => job(`data/${t}.png`, () => renderData(t)));
-  for (const [z, x, y] of [...VIEW, ...CLOSE]) list.push(() => job(`tile/${t}/${z}/${x}/${y}@2x.webp`, () => renderTile(t, z, x, y, 2)));
+  if (!backupOnly) list.push(() => job(`data/${t}.png`, () => renderData(t)));
+  for (const [z, x, y] of backupOnly ? VIEW : [...VIEW, ...CLOSE]) list.push(() => job(`tile/${t}/${z}/${x}/${y}@2x.webp`, () => renderTile(t, z, x, y, 2)));
 };
 if (ok.has(latest)) scanJobs(latest, newestJobs);
 // The forecast, as the site's frame list makes it (UK and Europe only).
@@ -256,7 +270,13 @@ for (const ft of forecast)
   for (const [z, x, y] of VIEW.filter(([z]) => z >= 4))
     fjobs.push(() => job(`nowcast/${latest}/${ft}/${z}/${x}/${y}@2x.webp`, () => renderNowcastTile(latest, ft, z, x, y, 2)));
 // Newest history frame and the forecast first (what people open), then the rest.
-if (doing("radar")) {
+if (backupOnly) {
+  await pool(newestJobs, 10);
+  const older = times.filter((t) => t !== latest && t >= latest - BACKUP_MIN * 60_000 && !done.has(`tile/${t}`));
+  await check(older);
+  for (const t of older.filter((t) => ok.has(t))) scanJobs(t, jobs);
+  await pool(jobs, 10);
+} else if (doing("radar")) {
   // The newest scan, then its list at once (owner, 23 Nov: the app was 25 to 45 minutes behind, because the
   // list was only written at the end of a ~9 minute run). The older frames follow and the list is written again.
   await pool(newestJobs, 10);

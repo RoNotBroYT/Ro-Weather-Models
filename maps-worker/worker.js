@@ -210,7 +210,24 @@ export default {
       const lk = "lists/" + key;
       const row = await shard(env, lk).prepare("SELECT data FROM tiles WHERE k = ? AND part = 0").bind(lk).first().catch(() => null);
       if (row) {
-        res = new Response(new Uint8Array(row.data), { status: 200, headers: { "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=30", "Content-Type": "application/json" } });
+        let body = new Uint8Array(row.data);
+        // 12 Dec (owner): when the radar job is over its daily share it draws only the newest frames to the backup
+        // copy (GitHub, free). If the main list is over 20 min old, add the backup list's newer frames; their
+        // pictures are sent on to the backup copy below (tile/<t>/sheetN.webp redirect). No website change needed.
+        if (key === "done-radar.json") {
+          try {
+            const main = JSON.parse(new TextDecoder().decode(body));
+            const ts = main.filter((g) => g.startsWith("tile/")).map((g) => Number(g.split("/")[1])).filter(Number.isFinite);
+            const newest = ts.length ? Math.max(...ts) : 0;
+            if (Date.now() - newest > 20 * 60_000) {
+              const r = await fetch("https://raw.githubusercontent.com/RoNotBroYT/Ro-Weather-Models/backup-radar/lists/backup-radar.json", { cf: { cacheTtl: 60 } });
+              const more = r.ok ? await r.json() : [];
+              const add = more.filter((g) => typeof g === "string" && g.startsWith("tile/") && Number(g.split("/")[1]) > newest);
+              if (add.length) body = new TextEncoder().encode(JSON.stringify([...main, ...add]));
+            }
+          } catch {}
+        }
+        res = new Response(body, { status: 200, headers: { "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=30", "Content-Type": "application/json" } });
         ctx.waitUntil(cache.put(cacheKey, res.clone()));
         return res;
       }
@@ -247,6 +264,10 @@ export default {
         return res;
       }
     }
+    // 12 Dec (owner: radar froze at the job's daily Worker share): a radar frame's whole-area picture not in D1 may have
+    // been drawn by a "backup only" run (branch backup-radar on GitHub, free). Sent there instead of asking Backblaze
+    // (these pictures were never in Backblaze); a frame not drawn at all gets GitHub's 404. Same single request here.
+    if (/^tile\/\d+\/sheet\d\.webp$/.test(key)) return new Response(null, { status: 302, headers: { "Location": `https://raw.githubusercontent.com/RoNotBroYT/Ro-Weather-Models/backup-radar/${key}?via=backup`, "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=60" } });
     // 29 Nov: the ECMWF charts and every chart data file live only in D1; not there = not drawn yet (never ask Backblaze).
     if (/^(fields|ecmwf|aifs)\/|^done-charts-/.test(key)) return new Response("not drawn yet", { status: 404, headers: { "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=30" } });
     let a = await authorize(env);
