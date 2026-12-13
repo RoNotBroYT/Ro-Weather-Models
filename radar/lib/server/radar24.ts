@@ -21,6 +21,7 @@ import { promises as fsp } from "fs";
 import os from "os";
 import path from "path";
 import { dbzToRgba, lonLatToGrid, lonLatToLaea, type LaeaGrid } from "./operaRadar";
+import { CLUTTER_SITES } from "./clutterSites";
 import { n0qDbz } from "./n0qPalette";
 import { mrms, type MrmsField } from "./mrms";
 import { canadaTile } from "./canadaRadar";
@@ -254,10 +255,33 @@ for (let dr = -6; dr <= 6; dr++) for (let dc = -6; dc <= 6; dc++) if (Math.max(M
 /** A frame straight from the source, clutter included and not cached (for building the list). */
 export const operaRaw = (t: number) => limited(() => openOpera(t)).catch(() => null);
 
+/** The 1 km cells of the fixed clutter sites (each site's cell and the 8 around it), for this grid. */
+let siteMemo: { key: string; cells: Set<number> } | null = null;
+function siteCells(g: LaeaGrid): Set<number> {
+  const key = `${g.cols}|${g.rows}|${g.originX}|${g.originY}|${g.xscale}`;
+  if (siteMemo?.key === key) return siteMemo.cells;
+  const cells = new Set<number>();
+  for (const [lat, lon] of CLUTTER_SITES) {
+    const p = lonLatToGrid(lon, lat, g);
+    const r0 = Math.floor(p.row), c0 = Math.floor(p.col);
+    for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+      const r = r0 + dr, c = c0 + dc;
+      if (r >= 0 && r < g.rows && c >= 0 && c < g.cols) cells.add(r * g.cols + c);
+    }
+  }
+  siteMemo = { key, cells };
+  return cells;
+}
+
 export async function withClutterRemoved(o: OperaFile | null): Promise<OperaFile | null> {
   if (!o) return o;
-  const cells = await clutterCells();
-  if (!cells?.length) return o;
+  const daily = await clutterCells();
+  const sites = siteCells(o.grid);
+  // 13 Dec (owner): the fixed sites are always cleaned, on top of the daily list.
+  const all = new Set<number>(daily ?? []);
+  for (const c of sites) all.add(c);
+  if (!all.size) return o;
+  const cells = Uint32Array.from([...all].sort((a, b) => a - b));
   const cols = o.grid.cols;
   const listed = new Set(cells); // clutter around a cell doesn't count as rain around it
   const read = o.read;
@@ -289,6 +313,18 @@ export async function withClutterRemoved(o: OperaFile | null): Promise<OperaFile
       if (seen && wet / seen >= 0.5) {
         // Real rain all around it: keep, but never stronger than that rain (owner, 8 Dec:
         // Dublin's clutter on top of drizzle looked like a severe thunderstorm).
+        // A fixed site (a building or mast): never its own echo, only the rain around it (the ring's middle value).
+        if (sites.has(cell)) {
+          const ws: number[] = [];
+          for (const [dr, dc] of RING) {
+            const rr = r - r0 + dr, cc = c - c0 + dc;
+            if (rr < 0 || rr >= h || cc < 0 || cc >= w || listed.has((rr + r0) * cols + cc + c0)) continue;
+            const v = src[rr * w + cc]; if (isEcho(v)) ws.push(v);
+          }
+          ws.sort((a, b) => a - b);
+          out ??= Float64Array.from(src); out[i] = ws[ws.length >> 1];
+          continue;
+        }
         if (src[i] > ringMax) { out ??= Float64Array.from(src); out[i] = ringMax; }
         continue;
       }
