@@ -64,7 +64,9 @@ const put = async (Key: string, body: Buffer | string, type: string, maxAge = 86
     // 7 Dec: GFS's new files (precipitation type) live on GitHub Pages only: no D1 writes for them.
     if (/\/ptype\.png$/.test(Key)) return;
     // While our maps service refuses saves, the backup copy is the store: count the file as saved.
-    try { return await putMain(Key, body, type, maxAge); } catch (e) { if (d1.limited || /daily limit|some chart files/.test(String(e))) { skipped++; return; } throw e; }
+    // 13 Dec: GFS's branch copy (charts.ro-weather.app is built from it) counts as saved, so a Worker daily limit
+    // no longer stops its hours being "ready" and the page switching to the new run (06Z stuck on 00Z).
+    try { return await putMain(Key, body, type, maxAge); } catch (e) { if (d1.limited || /daily limit|some chart files/.test(String(e))) { if (MODEL !== "gfs") skipped++; return; } throw e; }
   }
   return putMain(Key, body, type, maxAge);
 };
@@ -89,6 +91,11 @@ const getJson = async <T,>(Key: string, fallback: T): Promise<T> => {
     // The ECMWF models keep their run and done lists in D1 only (read back through the Worker): no KV, no Backblaze.
     // Pages models: their own branch is the store (fresher than the Pages copy).
     if (PAGES) { const b = await fetch(`${CHART_BACKUP}/${Key}?n=${Date.now()}`, { signal: AbortSignal.timeout(15_000) }).catch(() => null); return b?.ok ? await b.json() : fallback; }
+    // 13 Dec: GFS's done list from its own branch first (written every run), so the Worker limit can't empty it.
+    if (MODEL === "gfs" && /^done-charts-/.test(Key)) {
+      const b = await fetch(`${CHART_BACKUP}/${Key}?n=${Date.now()}`, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
+      if (b?.ok) return await b.json();
+    }
     if (MODEL !== "gfs" || /^done-charts-/.test(Key)) {
       const r = await fetch(`https://radar.ro-weather.app/${Key}?n=${Date.now()}`, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
       if (r?.ok) return await r.json();
@@ -160,7 +167,7 @@ if (!PAGES && !local && d1On) done.add("d1");
 if (!local && (PAGES || d1On) && [...done].some((k) => k.startsWith("field/") && (PAGES || !k.startsWith("field/ptype/")))) {
   const first = [...done].find((k) => k.startsWith("field/") && (PAGES || !k.startsWith("field/ptype/")))!;          // field/<layer>/<lead>
   const [, l, ld] = first.split("/");
-  const r = await fetch(`${PAGES ? CHART_BACKUP : "https://radar.ro-weather.app"}/fields/${P}/${run}/${ld}/${l}.png?n=${Date.now()}`, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
+  const r = await fetch(`${PAGES || MODEL === "gfs" ? CHART_BACKUP : "https://radar.ro-weather.app"}/fields/${P}/${run}/${ld}/${l}.png?n=${Date.now()}`, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
   if (r && r.status === 404) {
     for (const k of [...done]) if (k.startsWith("field/")) done.delete(k);
     console.warn(`[charts ${MODEL}] data files missing although listed as saved: drawing them again`);
