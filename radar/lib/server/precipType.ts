@@ -147,8 +147,22 @@ export function typedRgba(type: number, dbz: number): [number, number, number, n
 export function phaseAt(f: PrecipField, lat: number, lon: number): number {
   const ramp = (x: number, a: number, b: number, c: number) => (x <= a ? 2 : x >= c ? 0 : x <= b ? 1 + (b - x) / (b - a) : (c - x) / (c - b));
   if (f.wb) {
-    const tw = wetBulbAt(f.wb, lat, lon);
-    if (Number.isFinite(tw)) return ramp(tw, 0.3, 1.0, 1.7);
+    // 12 Dec (owner: "sleet and snow ... smoothly blend the boundaries"): a continuous snow fraction
+    // s = smoothstep(1.5, 0.3, Tw), the wet-bulb lightly blurred (centre + 4 points 2 km away, ~4 km wide) so no
+    // grid step or airport edge shows. Phase = 2 s: rain 0, sleet (rain and snow mix) 1, snow 2.
+    // Only near the boundary (Tw -0.5..2.5) take the 4 extra points; elsewhere one look-up, as before (job time).
+    const tc = wetBulbAt(f.wb, lat, lon);
+    if (Number.isFinite(tc) && (tc > 2.5 || tc < -0.5)) return tc > 2.5 ? 0 : 2;
+    const dLat = 2 / 111, dLon = dLat / Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+    let sum = Number.isFinite(tc) ? tc : 0, n = Number.isFinite(tc) ? 1 : 0;
+    for (const [a, b] of [[dLat, 0], [-dLat, 0], [0, dLon], [0, -dLon]]) {
+      const v = wetBulbAt(f.wb, lat + a, lon + b);
+      if (Number.isFinite(v)) { sum += v; n++; }
+    }
+    if (n > 0) {
+      const k = Math.min(1, Math.max(0, (1.5 - sum / n) / 1.2));
+      return 2 * k * k * (3 - 2 * k);
+    }
   }
   const t2 = sampleGlobalSmooth(f.t2, lat, lon);
   if (!Number.isFinite(t2)) return 0;
