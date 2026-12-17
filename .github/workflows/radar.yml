@@ -45,6 +45,10 @@ jobs:
         with:
           packages: libeccodes-tools
           version: 1
+      # 17 Dec: the stored ecCodes copy came back without grib_set, so ECMWF/AIFS/ICON failed on every run from 9 Dec
+      # while the job still said success. Check for it, and install it properly if it's missing.
+      - if: matrix.part == 'ecmwf' || matrix.part == 'aifs' || matrix.part == 'icon'
+        run: command -v grib_set || (sudo apt-get update -qq && sudo apt-get install -y -qq libeccodes-tools)
       - name: Draw and upload
         env:
           # Backblaze B2 (free, no card): uploads cost nothing.
