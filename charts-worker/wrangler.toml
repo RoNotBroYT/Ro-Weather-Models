@@ -1,0 +1,9 @@
+name = "ro-weather-charts"
+main = "worker.js"
+compatibility_date = "2026-10-01"
+workers_dev = true
+
+# Takes over charts.ro-weather.app from GitHub Pages (owner, 19 Dec). The old Pages site stays in place.
+[[routes]]
+pattern = "charts.ro-weather.app/*"
+zone_name = "ro-weather.app"
