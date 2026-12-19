@@ -37,8 +37,14 @@ if (process.env.RW_BACKUP_ONLY === "1") (globalThis as { __rwBackupOnly?: boolea
 if (KEY && SHARE[PART]) {
   const b = await real("https://radar.ro-weather.app/_budget", { headers: { "x-put-key": KEY }, signal: AbortSignal.timeout(10_000) })
     .then((r) => (r.ok ? r.json() : null)).catch(() => null) as { used?: Record<string, number> } | null;
-  const used = b?.used?.[`calls-${PART}`] ?? 0;
-  console.log(`[worker-cap] ${PART}: ${used} of ${SHARE[PART]} calls used today`);
+  const own = b?.used?.[`calls-${PART}`] ?? 0;
+  // 19 Dec (owner: the radar forecast stopped at 13:00 though the day's total was far from the limit): a part over
+  // its own share may borrow what the others left unused, up to twice its share, while the whole day stays
+  // under 85,000 of the 100,000.
+  const total = Object.entries(b?.used ?? {}).filter(([k]) => k.startsWith("calls-")).reduce((a, [, v]) => a + (Number(v) || 0), 0);
+  const borrow = own >= SHARE[PART] && own < SHARE[PART] * 2 && total > 0 && total < 85_000;
+  const used = borrow ? 0 : own;
+  console.log(`[worker-cap] ${PART}: ${own} of ${SHARE[PART]} calls used today (all parts ${total})${borrow ? ", borrowing unused share" : ""}`);
   // 12 Dec (owner: radar froze for hours at the cap): the radar part then runs "backup only" (predraw.ts): the newest
   // frames' whole-area pictures go to the backup branch alone, with no Worker call at all (any is refused below).
   if (used >= SHARE[PART] && PART === "radar" && process.env.RW_NO_BACKUP_ONLY !== "1") {
