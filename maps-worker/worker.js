@@ -96,7 +96,18 @@ async function budget(env, need) {
   if (!budgetReady) { await env.DB.prepare("CREATE TABLE IF NOT EXISTS budget (day TEXT NOT NULL, part TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, part))").run(); budgetReady = true; }
   const day = new Date().toISOString().slice(0, 10);
   const used = Object.fromEntries((await env.DB.prepare("SELECT part, n FROM budget WHERE day = ?").bind(day).all()).results.map((r) => [r.part, r.n]));
-  for (const [part, n] of Object.entries(need)) if ((used[part] ?? 0) + (pend[part] ?? 0) + n > SHARE[part]) return { part, used: (used[part] ?? 0) + (pend[part] ?? 0), day };
+  // 20 Dec (owner: radar out from 19:25 on a wet day while charts/satellite had saves left): a part over its own
+  // share may borrow what the others have not used, up to twice its share, while the whole day stays under 95,000
+  // (D1's free limit is 100,000). The same rule as radar/count.ts. Still a hard stop for the account.
+  const all = Object.keys(SHARE).reduce((s, p) => s + (used[p] ?? 0) + (pend[p] ?? 0), 0);
+  const total = Object.values(SHARE).reduce((s, v) => s + v, 0);
+  const extra = Object.values(need).reduce((s, v) => s + v, 0);
+  for (const [part, n] of Object.entries(need)) {
+    const u = (used[part] ?? 0) + (pend[part] ?? 0);
+    if (u + n <= SHARE[part]) continue;
+    if (u + n <= SHARE[part] * 2 && all + extra <= total) continue;
+    return { part, used: u, day };
+  }
   return { day, ok: true };
 }
 
