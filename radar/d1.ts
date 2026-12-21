@@ -5,7 +5,9 @@ import { backupKeep } from "./backup";
 const PUT_KEY = process.env.MAPS_PUT_KEY;
 export const d1On = !!PUT_KEY && !!process.env.R2_ENDPOINT;
 const PICT = /^((?:tile|nowcast|s3|gfs\/tile)\/.+)\/(\d+)\/(\d+)\/(\d+)(@2x)?\.webp$/;
-const BLK = 16, PART_MAX = 1_800_000;
+// 21 Dec (owner: never run out again): 32 x 32 squares per row, about a quarter of the rows (and saves) of 16 x 16.
+// Wide blocks are keyed "<group>/<z>/w<bx>/<by>" so the Worker can still read older 16 x 16 rows.
+const BLK = 32, PART_MAX = 1_800_000;
 export const pending = new Map<string, Map<string, [number, number, Buffer][]>>();
 /**
  * Owner, 28 Nov (never touch the free write limit): squares already inside a frame's ready-made picture ("sheet") are not
@@ -18,7 +20,7 @@ export function blockOf(Key: string): string | null {
   const m = PICT.exec(Key);
   if (!m) return null;
   const [, g, z, xs, ys, sfx = ""] = m;
-  return `${g}/${z}/${Math.floor(+xs / BLK)}/${Math.floor(+ys / BLK)}${sfx}`;
+  return `${g}/${z}/w${Math.floor(+xs / BLK)}/${Math.floor(+ys / BLK)}${sfx}`;
 }
 
 /** Keep a drawn square for its frame's block; false if the key isn't a map square. */
@@ -26,7 +28,7 @@ export function hold(Key: string, buf: Buffer) {
   const m = PICT.exec(Key);
   if (!m) return false;
   const [, g, z, xs, ys, sfx = ""] = m, x = +xs, y = +ys;
-  const blk = `${g}/${z}/${Math.floor(x / BLK)}/${Math.floor(y / BLK)}${sfx}`;
+  const blk = `${g}/${z}/w${Math.floor(x / BLK)}/${Math.floor(y / BLK)}${sfx}`;
   let gm = pending.get(g); if (!gm) pending.set(g, (gm = new Map()));
   let sq = gm.get(blk); if (!sq) gm.set(blk, (sq = []));
   sq.push([x, y, buf]);

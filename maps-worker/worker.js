@@ -42,7 +42,15 @@ async function fromD1(env, key, ctx) {
   const m = PICT.exec(key);
   if (!m || !env.T0) return null;
   const [, g, z, xs, ys, s = ""] = m, x = +xs, y = +ys;
-  const blk = `${g}/${z}/${Math.floor(x / B)}/${Math.floor(y / B)}${s}`;
+  // 21 Dec: new rows hold 32 x 32 squares ("w" keys); older ones 16 x 16. Try the wide block first.
+  for (const blk of [`${g}/${z}/w${Math.floor(x / 32)}/${Math.floor(y / 32)}${s}`, `${g}/${z}/${Math.floor(x / B)}/${Math.floor(y / B)}${s}`]) {
+    const r = await fromBlock(env, blk, g, x, y, ctx);
+    if (r) return r;
+  }
+  return null;
+}
+
+async function fromBlock(env, blk, g, x, y, ctx) {
   // The whole block, kept in Cloudflare's cache after the first read (23 Nov): the app asks for 16 neighbouring
   // squares at once, and each used to read the same block (up to 1.8 MB) from D1 again. Recent blocks only briefly
   // (a block waiting for a late radar is written again), older ones for a day.
