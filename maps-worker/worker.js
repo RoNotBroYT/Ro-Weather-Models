@@ -105,7 +105,9 @@ async function budget(env, need) {
   for (const [part, n] of Object.entries(need)) {
     const u = (used[part] ?? 0) + (pend[part] ?? 0);
     if (u + n <= SHARE[part]) continue;
-    if (u + n <= SHARE[part] * 2 && all + extra <= total) continue;
+    // 21 Dec: the radar comes first. Charts borrowed 33,000 saves by 16:00 and left the radar too little for the
+    // evening; only the radar may borrow past 70,000 for the day (GFS charts then come from their GitHub backup).
+    if (u + n <= SHARE[part] * 2 && all + extra <= (part === "radar" ? total : 70_000)) continue;
     return { part, used: u, day };
   }
   return { day, ok: true };
@@ -280,6 +282,8 @@ export default {
     // (these pictures were never in Backblaze); a frame not drawn at all gets GitHub's 404. Same single request here.
     if (/^tile\/\d+\/sheet\d\.webp$/.test(key)) return new Response(null, { status: 302, headers: { "Location": `https://raw.githubusercontent.com/RoNotBroYT/Ro-Weather-Models/backup-radar/${key}?via=backup`, "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=60" } });
     // 29 Nov: the ECMWF charts and every chart data file live only in D1; not there = not drawn yet (never ask Backblaze).
+    // 21 Dec: GFS charts not saved here (over the day's share) are read from their GitHub backup copy.
+    if (/^(fields\/gfs|gfs\/(contours|isobars|windgrid))\//.test(key)) return new Response(null, { status: 302, headers: { "Location": `https://raw.githubusercontent.com/RoNotBroYT/Ro-Weather-Models/backup-charts-gfs/${key}`, "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=300" } });
     if (/^(fields|ecmwf|aifs)\/|^done-charts-/.test(key)) return new Response("not drawn yet", { status: 404, headers: { "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=30" } });
     let a = await authorize(env);
     const path = `${a.url}/file/${env.B2_BUCKET}/${key.split("/").map(encodeURIComponent).join("/")}`;
