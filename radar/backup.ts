@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 const DIR = process.env.BACKUP_DIR || "../backup-out";
-const ESSENTIAL = /(^|\/)sheet\d+\.webp$|^lists\/done-|^lightning\/|^snowcover\//;
+const ESSENTIAL = /(^|\/)sheet\d+\.webp$|^lists\/done-|^lightning\/|^snowcover\/|^rowsbak\//;
 export function backupKeep(Key: string, body: Buffer | string) {
   if (!ESSENTIAL.test(Key)) return;
   try {

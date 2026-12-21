@@ -17,6 +17,10 @@ for dp, dn, fn in os.walk(root):
     t = int(m.group(1)); t = t / 1000 if t > 1e12 else t
     if now - t > 5400 and t < now: shutil.rmtree(dp); continue   # older than 90 min (forecast frames kept)
     frames.append(rel)
+rb = os.path.join(root, 'rowsbak', 'tile')
+if os.path.isdir(rb):
+    for d in os.listdir(rb):
+        if d.isdigit() and now - int(d) / 1000 > 5400: shutil.rmtree(os.path.join(rb, d))   # 90 min, like the frames
 os.makedirs(f'{root}/lists', exist_ok=True)
 json.dump(sorted(frames), open(f'{root}/lists/backup-{part}.json', 'w'))
 json.dump({"part": part, "at": int(now), "source": "backup"}, open(f'{root}/state-{part}.json', 'w'))

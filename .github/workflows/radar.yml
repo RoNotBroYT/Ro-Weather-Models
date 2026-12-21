@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   draw:
@@ -67,6 +68,24 @@ jobs:
           EUMETSAT_SECRET: ${{ secrets.EUMETSAT_SECRET }}
         run: if [ "$PART" = charts ]; then bun charts.ts; elif [ "$PART" = ecmwf ]; then CHART_MODEL=ifs bun charts.ts; elif [ "$PART" = aifs ] || [ "$PART" = icon ] || [ "$PART" = gfsx ]; then CHART_MODEL=$PART bun charts.ts; else bun predraw.ts; fi
       # Backup copy (1 Dec): the essentials go to branch backup-<part>, served by raw.githubusercontent.com.
+      # 21 Dec (owner: never run out again): a GitHub issue (emailed to the owner) when the day's saves or calls pass
+      # 75,000 of the free 100,000, once a day, long before anything stops.
+      - name: Daily limit warning
+        if: always() && matrix.part == 'radar'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MAPS_PUT_KEY: ${{ secrets.MAPS_PUT_KEY }}
+        run: |
+          b=$(curl -s -m 15 -H "x-put-key: $MAPS_PUT_KEY" https://radar.ro-weather.app/_budget) || exit 0
+          msg=$(echo "$b" | python3 -c "import sys,json
+          j=json.load(sys.stdin); u=j.get('used',{})
+          saves=sum(v for k,v in u.items() if not k.startswith('calls-')); calls=sum(v for k,v in u.items() if k.startswith('calls-'))
+          print(f'{j[\"day\"]}: saves {saves}, calls {calls} ({u})' if saves>75000 or calls>75000 else '')" 2>/dev/null)
+          [ -z "$msg" ] && exit 0
+          d=$(date -u +%F)
+          gh issue list -R "$GITHUB_REPOSITORY" --search "Maps daily limit warning $d in:title" --state all --json number -q length | grep -q '^0$' || exit 0
+          gh issue create -R "$GITHUB_REPOSITORY" -t "Maps daily limit warning $d" -b "Over 75,000 of the free 100,000 today. $msg" || true
       - name: Push backup copy
         if: always()
         working-directory: .

@@ -86,6 +86,7 @@ export async function flush(g: string, _hours?: number) {
   if (!gm) return;
   const exp = Math.floor(Date.now() / 1000) + keepHours(g) * 3600;
   const recs: Buffer[] = [];
+  const rows: [string, number, Buffer][] = [];
   for (const [blk, sq0] of gm) {
     const z = +blk.split("/").at(-3)!;
     const a = sheetsMade.get(`${g}|${z}`);
@@ -100,10 +101,15 @@ export async function flush(g: string, _hours?: number) {
       head.writeUInt32BE(chunk.length, 0);
       let off = 0;
       chunk.forEach(([x, y, b], j) => { const o = 4 + j * 12; head.writeUInt16BE(x, o); head.writeUInt16BE(y, o + 2); head.writeUInt32BE(off, o + 4); head.writeUInt32BE(b.length, o + 8); off += b.length; });
-      recs.push(...rec(blk, part++, exp, Buffer.concat([head, ...chunk.map((c) => c[2])])));
+      const data = Buffer.concat([head, ...chunk.map((c) => c[2])]);
+      if (g.startsWith("tile/")) rows.push([blk, part, data]);
+      recs.push(...rec(blk, part++, exp, data));
     }
   }
-  await send(recs, g);
+  // 21 Dec (owner: the backup failed too): radar rows the Worker would not take go to the GitHub backup as they are,
+  // so zoomed-in squares still load (the Worker reads rowsbak/<block>/<part>.bin when D1 has no row).
+  try { await send(recs, g); }
+  catch (e) { for (const [blk, part, data] of rows) backupKeep(`rowsbak/${blk}/${part}.bin`, data); throw e; }
   pending.delete(g);
 }
 

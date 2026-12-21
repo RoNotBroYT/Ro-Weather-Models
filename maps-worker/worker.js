@@ -65,6 +65,14 @@ async function fromBlock(env, blk, g, x, y, ctx) {
     let { results } = await shard(env, blk).prepare("SELECT data FROM tiles WHERE k = ?").bind(blk).all();
     if (!results?.length && env.DB) ({ results } = await env.DB.prepare("SELECT data FROM tiles WHERE k = ?").bind(blk).all());
     parts = (results ?? []).map((r) => new Uint8Array(r.data));
+    // 21 Dec: rows the job could not save here (over the day's share) are on the GitHub backup.
+    if (!parts.length && g.startsWith("tile/")) {
+      for (let i = 0; i < 6; i++) {
+        const r = await fetch(`https://raw.githubusercontent.com/RoNotBroYT/Ro-Weather-Models/backup-radar/rowsbak/${blk}/${i}.bin`, { cf: { cacheTtl: 300 } }).catch(() => null);
+        if (!r?.ok) break;
+        parts.push(new Uint8Array(await r.arrayBuffer()));
+      }
+    }
     if (parts.length) {
       const size = 4 + parts.reduce((a, p) => a + 4 + p.length, 0), all = new Uint8Array(size), dv = new DataView(all.buffer);
       dv.setUint32(0, parts.length); let o = 4;
