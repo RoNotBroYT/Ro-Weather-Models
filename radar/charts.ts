@@ -261,10 +261,10 @@ await put(DONE, JSON.stringify([...done]), "application/json", 0);
 const firstDay = GFSX ? MODEL_LEADS.slice(0, 8) : MODEL_LEADS.filter((l) => l <= 24);
 const switchNow = !meta || meta.run === run || firstDay.every((l) => ready.includes(l));
 if (switchNow) {
-  // Pages keeps only the newest run, so those models have no "run before" to switch to.
-  // ECMWF keeps the run before on its branch too (owner, 6 Dec: the 00Z|12Z switch), the other Pages models only the newest.
   // 21 Dec: ECMWF's main site keeps only the newest run (full area is larger); the run before is on the second site.
-  const prev = PAGES ? undefined : meta && meta.run !== run ? meta.run : meta?.prev;
+  // 22 Dec: it must still be NAMED here for every model with a run switch: the second site only publishes the run named as prev,
+  // and the app hides the switch without it (ECMWF, AIFS and ICON lost it on 21 Dec). None named yet: the run 12 h before.
+  const prev = GFSX ? undefined : meta && meta.run !== run ? meta.run : meta?.prev ?? (PAGES ? run - 12 * 3600_000 : undefined);
   const source = MODEL === "icon" ? "DWD ICON-EU open data, 0.0625° (Deutscher Wetterdienst) — model forecast, not observation" : MODEL === "gfs" ? "NOAA GFS 0.5° (open data on AWS) — model forecast, not observation"
     : MODEL === "ifs" ? "ECMWF IFS open data, 9 km / 0.1° (CC BY 4.0) — model forecast, not observation" : "ECMWF AIFS open data, 0.25° (CC BY 4.0) — model forecast, not observation";
   await put(`${P}/meta.json`, JSON.stringify({ run, leads: MODEL_LEADS, rainLeads: RAIN_SHORT, ready, prev, source, model: MODEL, layers: TILE_LAYERS, fields: [...FIELD_LAYERS], area: FAREA, prevArea: meta && meta.run !== run ? (meta as { area?: unknown }).area : (meta as { prevArea?: unknown } | null)?.prevArea, ranges: FIELD_RANGE } satisfies Meta & Record<string, unknown>), "application/json", 60);
