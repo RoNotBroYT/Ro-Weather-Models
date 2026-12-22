@@ -22,6 +22,7 @@ import os from "os";
 import path from "path";
 import { dbzToRgba, lonLatToGrid, lonLatToLaea, type LaeaGrid } from "./operaRadar";
 import { CLUTTER_SITES } from "./clutterSites";
+import { DRY, findSpokes } from "./spokes";
 import { n0qDbz } from "./n0qPalette";
 import { mrms, type MrmsField } from "./mrms";
 import { canadaTile } from "./canadaRadar";
@@ -273,8 +274,41 @@ function siteCells(g: LaeaGrid): Set<number> {
   return cells;
 }
 
+/** Straight beams of radio interference over the UK and Ireland, taken out of every read (see spokes.ts). Worked out once a file. */
+function withoutSpokes(o: OperaFile): void {
+  const read = o.read, g = o.grid;
+  let fix: Map<number, number> | null = null;
+  const find = () => {
+    const nw = lonLatToGrid(-14, 61, g), se = lonLatToGrid(5, 48, g);
+    const c0 = Math.max(0, Math.round(nw.col) - 200), c1 = Math.min(g.cols, Math.round(se.col) + 250);
+    const r0 = Math.max(0, Math.round(nw.row) - 100), r1 = Math.min(g.rows, Math.round(se.row) + 100);
+    if (c1 <= c0 || r1 <= r0) return new Map<number, number>();
+    const v = read(r0, r1, c0, c1), w = c1 - c0;
+    return findSpokes(g, (k) => {
+      const r = Math.floor(k / g.cols), c = k - r * g.cols;
+      if (r < r0 || r >= r1 || c < c0 || c >= c1) return DRY;
+      const q = v[(r - r0) * w + c - c0];
+      if (q === o.nodata || q === o.undetect || !Number.isFinite(q)) return DRY;
+      const d = q * o.gain + o.offset;
+      return d >= 5 ? d : DRY;
+    });
+  };
+  o.read = (r0, r1, c0, c1) => {
+    const src = read(r0, r1, c0, c1);
+    if (!fix) try { fix = find(); if (fix.size) console.log(`[radar24] interference: ${fix.size} cells replaced`); } catch (e) { fix = new Map(); console.warn("[radar24] interference filter", e); }
+    let out: Float64Array | null = null;
+    for (const [k, d] of fix) {
+      const r = Math.floor(k / g.cols), c = k - r * g.cols;
+      if (r < r0 || r >= r1 || c < c0 || c >= c1) continue;
+      (out ??= Float64Array.from(src))[(r - r0) * (c1 - c0) + c - c0] = d === DRY ? o.undetect : (d - o.offset) / o.gain;
+    }
+    return out ?? src;
+  };
+}
+
 export async function withClutterRemoved(o: OperaFile | null): Promise<OperaFile | null> {
   if (!o) return o;
+  withoutSpokes(o);
   const daily = await clutterCells();
   const sites = siteCells(o.grid);
   // 13 Dec (owner): the fixed sites are always cleaned, on top of the daily list.
