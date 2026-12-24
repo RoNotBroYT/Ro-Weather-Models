@@ -21,6 +21,7 @@ import { historyTimes, latestOperaTime, opera, renderTile, renderData } from "./
 import { renderNowcastTile, NOWCAST_MAX_LEAD_MIN } from "./lib/server/radarNowcast";
 import { buildClutter } from "./clutter";
 import { scanCells } from "./cells";
+import { merry } from "./merry";
 import { liveLightning, saveLightning } from "./lightning";
 import { eumetsatSkipped, renderView, useMtgMosaics, VIEW_SATS, type ViewSat } from "./lib/server/satView";
 
@@ -99,7 +100,8 @@ async function job(key: string, draw: () => Promise<{ buf: Buffer; final: boolea
   // cancelled and new scans came every 10 min. The radar part now stops drawing older frames at 2.5 min; the newest
   // scan and its list are always done first, and older frames fill in over the next runs.
   if (Date.now() - started > (PART === "radar" ? 150_000 : 240_000)) return void unfinished.add(group(key));
-  const { buf, final } = await draw().catch((e) => { unfinished.add(group(key)); throw e; });
+  const { buf: plain, final } = await draw().catch((e) => { unfinished.add(group(key)); throw e; });
+  const buf = await merry(key, plain);
   if (!final) sheetKeep(key, buf);   // the ready-made pictures use it too (a late radar fills in on the squares)
   if (!final) {
     // A radar picture still waiting for a late radar: the frame is listed now and this block is drawn again next run.
