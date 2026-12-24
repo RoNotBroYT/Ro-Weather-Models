@@ -1,5 +1,5 @@
 /**
- * Christmas countdown (owner, 24 Dec 2026): words drawn on a few radar pictures only. 22:00, then every scan from 23:00,
+ * Christmas countdown (owner, 24 Dec 2026): words drawn on a few radar pictures only. Every scan from 21:35
  * say how long is left (in the middle of the UK, with Christmas tree lights over the land that swap on and off each scan); 00:00 says
  * It's Christmas and 09:00 Merry Christmas. merry/<time>.png is the list: no file, no words.
  * Only zoomed out (zoom 6 and below), so close in on a town the radar is always the real one, in colours with a white
