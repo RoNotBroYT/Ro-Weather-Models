@@ -1,26 +1,30 @@
 /**
- * Merry Christmas (owner, 24 Dec 2026): the words drawn on two radar pictures only, 00:00 and 09:00 on Christmas Day.
- * Only zoomed out (zoom 6 and below), so close in on a town the radar is always the real one, and in green, which is
- * not a rain, sleet or snow colour. The rain data, storm cells and the forecast are never touched. Any trouble: the
- * plain picture is used.
+ * Christmas countdown (owner, 24 Dec 2026): words drawn on a few radar pictures only. 22:00, then every scan from 23:00,
+ * say how long is left (in the middle of the UK, with Christmas tree lights over the land that swap on and off each scan); 00:00 says
+ * It's Christmas and 09:00 Merry Christmas. merry/<time>.png is the list: no file, no words.
+ * Only zoomed out (zoom 6 and below), so close in on a town the radar is always the real one, in colours with a white
+ * edge that no rain has. The rain data, storm cells and the forecast are never touched. Any trouble: the plain picture.
  */
-import { promises as fs } from "fs";
+import { readdirSync, promises as fs } from "fs";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 
-const TIMES = new Set([Date.UTC(2026, 11, 25, 0), Date.UTC(2026, 11, 25, 9)]);
-const LON = -3.6, LAT = 54.9, WIDE = 11.6;   // middle of the words, and how many degrees across
+const DIR = new URL("./merry/", import.meta.url);
+const TIMES = new Set<number>((() => { try { return readdirSync(DIR).filter((f) => /^\d+\.png$/.test(f)).map((f) => parseInt(f)); } catch { return []; } })());
+const WEST = -13, EAST = 4, NORTH = 62.2;   // the ground each picture covers (web map shape)
 const KEY = /^tile\/(\d+)\/(\d+)\/(\d+)\/(\d+)@2x\.webp$/;
-let words: ReturnType<typeof loadImage> | null = null;
+const words = new Map<number, ReturnType<typeof loadImage>>();
 
-export async function merry(key: string, buf: Buffer, times = TIMES): Promise<Buffer> {
+export async function merry(key: string, buf: Buffer): Promise<Buffer> {
   const m = KEY.exec(key);
-  if (!m || !times.has(+m[1]) || +m[2] > 6) return buf;
+  if (!m || +m[2] > 6 || !TIMES.has(+m[1])) return buf;
   try {
-    const w = await (words ??= fs.readFile(new URL("./merry.png", import.meta.url)).then((b) => loadImage(b)));
+    const t = +m[1];
+    if (!words.has(t)) words.set(t, fs.readFile(new URL(`${t}.png`, DIR)).then((b) => loadImage(b)));
+    const w = await words.get(t)!;
     const pic = await loadImage(buf), S = pic.width, n = 2 ** +m[2];
-    const ww = (WIDE / 360) * n * S, hh = (ww * w.height) / w.width, r = (LAT * Math.PI) / 180;
-    const x = ((LON + 180) / 360) * n * S - ww / 2 - +m[3] * S;
-    const y = ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n * S - hh / 2 - +m[4] * S;
+    const ww = ((EAST - WEST) / 360) * n * S, hh = (ww * w.height) / w.width, r = (NORTH * Math.PI) / 180;
+    const x = ((WEST + 180) / 360) * n * S - +m[3] * S;
+    const y = ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n * S - +m[4] * S;
     if (x > S || y > S || x + ww < 0 || y + hh < 0) return buf;
     const c = createCanvas(S, S), g = c.getContext("2d");
     g.drawImage(pic, 0, 0); g.drawImage(w, x, y, ww, hh);
