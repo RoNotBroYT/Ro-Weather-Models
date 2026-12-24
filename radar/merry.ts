@@ -2,7 +2,7 @@
  * Christmas countdown (owner, 24 Dec 2026): words drawn on a few radar pictures only. Every scan from 21:35
  * say how long is left (in the middle of the UK, with Christmas tree lights over the land that swap on and off each scan); 00:00 says
  * It's Christmas and 09:00 Merry Christmas. merry/<time>.png is the list: no file, no words.
- * Only zoomed out (zoom 6 and below), so close in on a town the radar is always the real one, in colours with a white
+ * Up to the app's normal UK view (zoom 7 and below; owner, 24 Dec), so close in on a town the radar is always the real one, in colours with a white
  * edge that no rain has. The rain data, storm cells and the forecast are never touched. Any trouble: the plain picture.
  */
 import { readdirSync, promises as fs } from "fs";
@@ -16,7 +16,7 @@ const words = new Map<number, ReturnType<typeof loadImage>>();
 
 export async function merry(key: string, buf: Buffer): Promise<Buffer> {
   const m = KEY.exec(key);
-  if (!m || +m[2] > 6 || !TIMES.has(+m[1])) return buf;
+  if (!m || +m[2] > 7 || !TIMES.has(+m[1])) return buf;
   try {
     const t = +m[1];
     if (!words.has(t)) words.set(t, fs.readFile(new URL(`${t}.png`, DIR)).then((b) => loadImage(b)));
