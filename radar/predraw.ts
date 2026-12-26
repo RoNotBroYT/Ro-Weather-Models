@@ -17,7 +17,7 @@ import { lonLatToGrid } from "./lib/server/operaRadar";
 import { backupKeep } from "./backup";
 import { d1On, hold, flush, pending, putFile, blockOf, sheetsMade } from "./d1";
 import { wetBulbNow, wetBulbSettled } from "./lib/server/wetbulb";
-import { historyTimes, latestOperaTime, opera, renderTile, renderData } from "./lib/server/radar24";
+import { hasUk, historyTimes, latestOperaTime, opera, renderTile, renderData, ukGap } from "./lib/server/radar24";
 import { renderNowcastTile, NOWCAST_MAX_LEAD_MIN } from "./lib/server/radarNowcast";
 import { buildClutter } from "./clutter";
 import { scanCells } from "./cells";
@@ -77,6 +77,11 @@ const done = new Set(await readDone().then((l) => (!backupOnly && process.env.MA
 // drawn again (whole block, so its stored row is complete) until every square in them is final.
 const redo = new Set([...done].filter((g) => g.startsWith("redo:")).map((g) => g.slice(5)));
 for (const g of [...done]) if (g.startsWith("redo:")) done.delete(g);
+// 26 Dec: scans that came without the UK radars ("uk-gap:<t>", not drawn, not downloaded again) and, while the
+// newest ones are like that, the last full scan ("uk-missing:<t>"; the Mac app says so on the map).
+const gaps = new Set([...done].filter((g) => g.startsWith("uk-gap:")).map((g) => Number(g.slice(7))));
+let ukMissing = Number([...done].find((g) => g.startsWith("uk-missing:"))?.slice(11)) || 0;
+for (const g of [...done]) if (g.startsWith("uk-")) done.delete(g);
 const newRedo = new Set<string>();
 const touched = new Set<string>();   // redo blocks drawn again this run
 const exists = async (Key: string) => { const b = blockOf(Key); if (b && redo.has(b)) return false; return done.has(Key.replace(/\/\d+\/\d+\/\d+(@2x)?\.webp$/, "")); };
@@ -179,12 +184,13 @@ async function publish() {
   // A frame counts as done only when every one of its pictures was saved; list the last 6 h
   // (the cleanup deletes older pictures, so older frames must not be offered).
   const cutoff = Date.now() - 6 * 3600_000;
-  const all = [...new Set([...done, ...([...groups].filter((g) => !unfinished.has(g)))])];
+  const all = [...new Set([...done, ...([...groups].filter((g) => !unfinished.has(g)))])].filter((g) => !/^(tile|data)\//.test(g) || !gaps.has(parseInt(g.split("/")[1])));
   const keep = [...all.filter((g) => !/^(s2|s3|sat)\//.test(g) && (Number(g.split("/")[1]) > Date.now() - (Number(g.split("/")[1]) % 900_000 === 0 ? 24 : Number(g.split("/")[1]) % 600_000 === 0 ? 12 : 6) * 3600_000)), ...all.filter((g) => g.startsWith("s3/")).slice(useD1 ? -36 : -80)];
   // Still waiting: what this run found waiting, plus last run's blocks not drawn again yet (never dropped unseen).
   const waiting = new Set([...newRedo, ...[...redo].filter((b) => !touched.has(b))]);
   const redoKeep = [...waiting].filter((b) => Number(b.split("/")[1]) > cutoff).map((b) => "redo:" + b);
-  const body = Buffer.from(JSON.stringify([...new Set(keep), ...(useD1 ? ["d1"] : []), ...redoKeep]));
+  const ukList = [...[...gaps].filter((t) => t > Date.now() - 25 * 3600_000).map((t) => `uk-gap:${t}`), ...(ukMissing ? [`uk-missing:${ukMissing}`] : [])];
+  const body = Buffer.from(JSON.stringify([...new Set(keep), ...(useD1 ? ["d1"] : []), ...redoKeep.filter((b) => !gaps.has(Number(b.split("/")[1]))), ...ukList]));
   // Cloudflare KV allows 1,000 free writes a day: the second list of a run is only written if it changed.
   if (lastBody && lastBody.equals(body)) return;
   lastBody = body;
@@ -226,6 +232,12 @@ if (PART === "lightning") {
 if (backupOnly && process.env.R2_ENDPOINT) (globalThis as { __rwClutter?: unknown }).__rwClutter = { at: Date.now(), p: s3.send(new GetObjectCommand({ Bucket, Key: "clutter.bin" }))
   .then(async (r) => new Uint32Array((await r.Body!.transformToByteArray()).slice().buffer)).catch(() => null) };
 const latest = await latestOperaTime();
+if (doing("radar")) {
+  for (const t of ukGap.without) gaps.add(t);
+  gaps.delete(latest);   // no full scan for an hour: the newest is drawn with its gaps
+  ukMissing = !ukGap.without.length ? 0 : ukGap.held ? latest : ukMissing;
+}
+if (ukGap.without.length) console.log(`[uk radars] missing from ${ukGap.without.length} newest scans; ${ukGap.held ? "staying on" : "none full in the past hour, drawing"} ${new Date(latest).toISOString()}`);
 // Rain / sleet / snow by wet-bulb (wetbulb.ts): load the ICON-EU fields, ground heights and
 // airports BEFORE drawing (they take a minute or two), so every picture uses them; the drawing
 // budget starts after.
@@ -244,7 +256,13 @@ const ok = new Set<number>();
 const radarWork = doing("radar") || doing("forecast");
 // Only the newest scan's file first (23 Nov: downloading the whole loop's files, ~2 MB each, took 8 minutes
 // before anything was drawn); the older ones are checked after the newest scan is published.
-const check = (ts: number[]) => Promise.all(ts.map(async (t) => { if (await opera(t).catch(() => null)) ok.add(t); }));
+const check = (ts: number[]) => Promise.all(ts.map(async (t) => { 
+  if (gaps.has(t)) return;
+  const o = await opera(t).catch(() => null);
+  if (!o) return;
+  if (t !== latest && !hasUk(o)) { gaps.add(t); return; }
+  ok.add(t);
+}));
 if (radarWork) await check([latest]);
 if (radarWork && !ok.has(latest)) { console.log("newest European radar file not readable: nothing saved"); process.exit(1); }
 // Past radar also at zoom 7 and 8 over Great Britain and Ireland: the app (and the site,

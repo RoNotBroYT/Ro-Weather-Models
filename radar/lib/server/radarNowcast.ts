@@ -71,7 +71,7 @@
 
 import { createCanvas } from "@napi-rs/canvas";
 import { precipFieldNow, precipFieldWait } from "./precipType";
-import { drawOpera, opera, renderDemFrom, tile2lat, tile2lon, type OperaFile } from "./radar24";
+import { hasUk, drawOpera, opera, renderDemFrom, tile2lat, tile2lon, type OperaFile } from "./radar24";
 import { cacheLimit } from "./localBoost";
 import { estimateMotion, MOTION_DEFAULTS, pairAges, type CoarseFrame, type MotionSettings } from "./nowcastMotion";
 import { ADVECT_DEFAULTS, forecastWindow, NOWCAST_NODATA, type AdvectSettings } from "./nowcastAdvect";
@@ -284,7 +284,8 @@ async function computeMotion(t0: number): Promise<Motion | null> {
     const files = await Promise.all(ages.map((a) => opera(t0 - a * 60_000).catch(() => null)));
     const out: { ageMin: number; file: OperaFile }[] = [];
     files.forEach((file, i) => {
-      if (file) out.push({ ageMin: ages[i], file });
+      // A scan without the UK radars would read as the rain vanishing or appearing, not moving.
+      if (file && (ages[i] === 0 || hasUk(file))) out.push({ ageMin: ages[i], file });
     });
     return out;
   };

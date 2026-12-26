@@ -103,7 +103,17 @@ export interface OperaFile {
    */
   readPooled?: (r0: number, r1: number, c0: number, c1: number, k: number) => ArrayLike<number>;
   close: () => void;
+  /** How many UK radars went into this file (16 normally); undefined when the file doesn't say. */
+  uk?: number;
 }
+
+/**
+ * 26 Dec 2026: at 14:35 all 16 UK radars dropped out of the European file while the file itself kept coming,
+ * so a line of very heavy rain vanished from the map in 5 minutes. A file with fewer than half of them is not
+ * a full scan of the UK: the job stays on the last full one (see latestOperaTime).
+ */
+export const UK_MIN = 8;
+export const hasUk = (o: OperaFile) => o.uk === undefined || o.uk >= UK_MIN;
 
 let h5Promise: Promise<typeof import("h5wasm/node")> | null = null;
 async function h5() {
@@ -164,7 +174,13 @@ async function openOpera(t: number): Promise<OperaFile | null> {
     }
     const what = (f.get("dataset1/data1/what") as unknown as { attrs: Record<string, { value: unknown }> }).attrs;
     const ds = f.get("dataset1/data1/data") as unknown as { slice: (s: number[][]) => ArrayLike<number> };
+    let uk: number | undefined;
+    try {
+      const nodes = String((f.get("how") as unknown as { attrs: Record<string, { value: unknown }> }).attrs["nodes"]?.value ?? "").match(/\b[a-z]{5}\b/g);
+      if (nodes?.length) uk = new Set(nodes.filter((n) => n.startsWith("uk"))).size;
+    } catch { /* no list of radars in this file */ }
     return {
+      uk,
       grid,
       nodata: num(what, "nodata"),
       undetect: num(what, "undetect"),
@@ -1353,6 +1369,8 @@ export function warmOpera(times: number[]) {
  * ending on a frame that does not exist yet shows an empty map as "now".
  */
 let latestCache: { at: number; t: number } | null = null;
+/** From the last latestOperaTime(): the newer files that came without the UK radars, and whether an older full one is used instead. */
+export let ukGap: { without: number[]; held: boolean } = { without: [], held: false };
 export async function latestOperaTime(now = Date.now()): Promise<number> {
   if (latestCache && now - latestCache.at < 60_000) return latestCache.t;
   // All 12 candidates checked AT ONCE, newest wins. One after another this
@@ -1374,8 +1392,19 @@ export async function latestOperaTime(now = Date.now()): Promise<number> {
   );
   const i = ok.indexOf(true);
   if (i >= 0) {
-    latestCache = { at: now, t: cands[i] };
-    return cands[i];
+    // The newest file that has the UK radars in it. If none in the past hour does, the newest file, gaps and all:
+    // an hour-old picture would be worse, and the rest of Europe is still good.
+    let t = cands[i];
+    const without: number[] = [];
+    for (let k = i; k < cands.length; k++) {
+      if (!ok[k]) continue;
+      const o = await opera(cands[k]).catch(() => null);
+      if (o && !hasUk(o)) { without.push(cands[k]); continue; }
+      if (o || !without.length) { t = cands[k]; break; }   // the newest one unreadable: as before, the job stops there
+    }
+    ukGap = { without, held: without.length > 0 && t < without[0] };
+    latestCache = { at: now, t };
+    return t;
   }
   return Math.floor((now - 20 * 60_000) / 300_000) * 300_000;
 }
@@ -1441,6 +1470,8 @@ export async function renderData(t: number): Promise<{ buf: Buffer; final: boole
     const v = d[i];
     img.data[i * 4] = Number.isFinite(v) && v >= 10 ? Math.min(255, Math.round(v * 4)) : 0;
     img.data[i * 4 + 1] = ph ? Math.round(Math.min(2, Math.max(0, phasePx(ph, S, i % S, Math.floor(i / S)))) * 127) : 0;
+    // Blue: 255 = no radar saw this spot (not the same as dry). The Mac app shows it as "No data".
+    img.data[i * 4 + 2] = Number.isFinite(v) ? 0 : 255;
     img.data[i * 4 + 3] = 255;
   }
   cx.putImageData(img, 0, 0);
