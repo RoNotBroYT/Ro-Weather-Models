@@ -10,6 +10,10 @@ python3 - "$W" "$PART" <<'PY'
 import os, sys, json, time, shutil, re
 root, part = sys.argv[1], sys.argv[2]
 now = time.time(); frames = []
+try: gaps = json.load(open(f'{root}/uk-gaps.json')) if part == 'radar' else []     # scans without the UK radars (predraw.ts)
+except Exception: gaps = []
+for t in gaps:
+    for d in ('tile', 'rowsbak/tile'): shutil.rmtree(f'{root}/{d}/{int(t)}', ignore_errors=True)
 for dp, dn, fn in os.walk(root):
     rel = os.path.relpath(dp, root)
     m = re.search(r'(?:^|/)(\d{9,13})$', rel)

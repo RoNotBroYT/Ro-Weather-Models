@@ -175,6 +175,11 @@ async function pool(jobs: (() => Promise<void>)[], n = 8) {
 /** Saves every finished frame's pictures and writes the list of done frames (what the app and site read). */
 let lastBody: Buffer | null = null;
 async function publish() {
+  // The backup copy drops these scans too (backup-push.sh): the Worker adds its newer frames to a list over 20 min old.
+  if (doing("radar") && !local) {
+    const dir = process.env.BACKUP_DIR || "../backup-out";
+    await fs.mkdir(dir, { recursive: true }).then(() => fs.writeFile(`${dir}/uk-gaps.json`, JSON.stringify([...gaps]))).catch((e) => console.warn("uk gaps", String(e).slice(0, 120)));
+  }
   if (backupOnly) return;   // backup-push.sh writes the backup list from the pictures kept
   // Send each finished frame's pictures (unfinished ones are drawn again next run).
   for (const g of [...pending.keys()]) {
