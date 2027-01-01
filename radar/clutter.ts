@@ -6,7 +6,7 @@
  * wind turbines, sea waves) sits still on its own. Saved to R2 as clutter.bin:
  * the cell numbers (row × cols + col), sorted, as 32-bit integers.
  */
-import { operaRaw } from "./lib/server/radar24";
+import { operaRaw, withoutWeather } from "./lib/server/radar24";
 
 export async function buildClutter(times: number[]): Promise<Uint32Array | null> {
   let count: Uint16Array | null = null;
@@ -58,7 +58,8 @@ export async function buildClutter(times: number[]): Promise<Uint32Array | null>
       if (rr >= 0 && rr < rows && cc >= 0 && cc < cols && count[rr * cols + cc] >= 0.25 * n) set.add(rr * cols + cc);
     }
   }
-  out.length = 0; out.push(...set);
-  console.log(`clutter: ${out.length} cells from ${n} frames (${hard.length} heavy)`);
+  const kept = withoutWeather(set, cols), spared = set.size - kept.size;
+  out.length = 0; out.push(...kept);
+  console.log(`clutter: ${out.length} cells from ${n} frames (${hard.length} heavy, ${spared} left as weather)`);
   return Uint32Array.from(out.sort((a, b) => a - b));
 }

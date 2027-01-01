@@ -322,13 +322,38 @@ function withoutSpokes(o: OperaFile): void {
   };
 }
 
+/**
+ * 1 Jan 2027 (Storm Eric): rain that stays all day over one area ends up on the clutter list too, and a hole the size
+ * of northern France was cut out of it. Real clutter is small: a joined-up patch of more than 700 cells is weather,
+ * and comes off the list.
+ */
+export function withoutWeather(cells: Iterable<number>, cols: number): Set<number> {
+  const set = new Set(cells), done = new Set<number>();
+  for (const start of [...set]) {
+    if (done.has(start)) continue;
+    const patch = [start];
+    done.add(start);
+    for (let k = 0; k < patch.length; k++) {
+      const c = patch[k] % cols;
+      for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+        const j = patch[k] + dr * cols + dc;
+        if (c + dc >= 0 && c + dc < cols && set.has(j) && !done.has(j)) { done.add(j); patch.push(j); }
+      }
+    }
+    if (patch.length > 700) for (const j of patch) set.delete(j);
+  }
+  return set;
+}
+let weatherMemo: { from: unknown; cols: number; set: Set<number> } | null = null;
+
 export async function withClutterRemoved(o: OperaFile | null): Promise<OperaFile | null> {
   if (!o) return o;
   withoutSpokes(o);
   const daily = await clutterCells();
   const sites = siteCells(o.grid);
   // 13 Dec (owner): the fixed sites are always cleaned, on top of the daily list.
-  const all = new Set<number>(daily ?? []);
+  if (daily && (weatherMemo?.from !== daily || weatherMemo.cols !== o.grid.cols)) weatherMemo = { from: daily, cols: o.grid.cols, set: withoutWeather(daily, o.grid.cols) };
+  const all = new Set<number>(daily && weatherMemo ? weatherMemo.set : []);
   for (const c of sites) all.add(c);
   if (!all.size) return o;
   const cells = Uint32Array.from([...all].sort((a, b) => a - b));
